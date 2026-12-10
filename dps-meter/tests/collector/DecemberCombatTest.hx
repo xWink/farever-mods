@@ -196,11 +196,46 @@ class DecemberCombatTest {
         check(!settings.visible, "Ordinary toggle still hides with auto-hide disabled");
     }
 
+    static function overlapLabels():Void {
+        var a = "Rogue_Sig_Finisher", b = "Rogue_Talent_LethalPoison_Status", c3 = "Rogue_Talent_Shadow_Blades";
+        var pair = OverlapSkill.id([b, a, b]);
+        check(pair == "Overlap: " + a + " + " + b && OverlapSkill.id([a, b]) == pair,
+            "An overlap ID names each candidate once, in a stable order");
+        check(OverlapSkill.id([a]) == "" && OverlapSkill.id([a, b, c3, "Extra"]) == ""
+            && OverlapSkill.id([a, StringTools.lpad("", "x", 120)]) == "",
+            "Too few, too many, or an over-long upload ID stay Unknown damage");
+        check(OverlapSkill.name(pair, id -> id == a ? "Finisher" : "Lethal Poison") == "Finisher / Lethal Poison"
+            && OverlapSkill.name(a, id -> id) == null, "Only overlap IDs display as their candidates' names");
+
+        var me:Dynamic = {__uid:"9007199254740993", player:{isMe:true}, name:"Local"};
+        var target:Dynamic = {__uid:"777"};
+        function skill(id:String):Dynamic return {__type:"st.skill.Skill", owner:me, kind:id, inf:{baseAttack:false}};
+        var finisher = skill(a), poison = skill(b);
+        var col = new Collector(MeterConfig.defaults());
+        col.hero = me; col.layer = {}; col.profile(me); col.model.me = G.uid(me);
+        col.combatEnter(G.uid(me), 1.);
+        // A skill hit and the poison it procs play effects together; neither packet names its skill.
+        col.frames.visual(target, {skill:finisher}, 1.10); col.frames.visual(target, {skill:poison}, 1.10);
+        col.displayDamage(target, {source:DisplayFixture.weak(me), amount:534., attack:false}, 1.11);
+        col.displayDamage(target, {source:DisplayFixture.weak(me), amount:120., attack:false}, 1.11);
+        col.frames.flush(1.3);
+        var mine = col.model.current.players[G.uid(me)];
+        check(mine.damage == 654 && mine.skills.exists(pair) && mine.skills[pair].damage == 654
+            && !mine.skills.exists("Unknown damage") && !mine.skills.exists(a) && !mine.skills.exists(b),
+            "Unresolvable simultaneous hits name their candidates without crediting either skill");
+        col.frames.visual(target, {skill:finisher}, 2.); col.frames.visual(target, {skill:poison}, 2.);
+        col.displayDamage(target, {source:DisplayFixture.weak(me), amount:500., attack:false, skill:a}, 2.01);
+        col.displayDamage(target, {source:DisplayFixture.weak(me), amount:90., attack:false}, 2.02);
+        col.frames.flush(2.2);
+        check(mine.skills[a].damage == 500 && mine.skills[b].damage == 90 && mine.skills[pair].damage == 654,
+            "A resolvable overlap is still attributed exactly, not labeled");
+    }
     static function main():Void {
         statusDamage();
         meterVisibility();
         damageWindow();
         skillAttribution();
+        overlapLabels();
         var settings = MeterConfig.defaults();
         var c = new Collector(settings), layer:Dynamic = {isRift:false};
         var me:Dynamic = {__uid:"9007199254740993", name:"First", player:{isMe:true}, layer:layer};
@@ -243,8 +278,9 @@ class DecemberCombatTest {
         c.frames.packet(boss, packet(me, 12), 3); c.frames.flush(3.01, true);
         c.frames.visual(boss, {skill:a}, 4); c.frames.flush(4.4);
         c.frames.packet(boss, packet(me, 9), 4.5); c.frames.flush(4.63);
-        check(mine.skills["Unknown damage"].hits == 2 && mine.damage == 46,
-            "Ambiguous or expired FX leave the exact amount unattributed to a skill");
+        check(mine.skills[OverlapSkill.id(["First skill", "Overlap"])].hits == 1
+            && mine.skills["Unknown damage"].hits == 1 && mine.skills["First skill"].hits == 1 && mine.damage == 46,
+            "Ambiguous or expired FX leave the exact amount unattributed to a single skill");
         var previousDamage = theirs.damage;
         c.frames.visual(boss, {skill:b}, 4.8); c.frames.flush(4.95);
         check(theirs.damage == previousDamage, "An ally hit effect alone never adds damage");

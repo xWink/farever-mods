@@ -146,6 +146,7 @@ class DamageFrames {
     function match(amount:Amount):Bool {
         var hit = amount.hit;
         hit.overlapExamples = "";
+        hit.candidates = [];
         // These outcomes bypass playHitDamage and contribute no damage. They
         // must not consume the only identifying effect for an adjacent real hit.
         if (hit.blocker == "DamageDodge" || hit.blocker == "InvulnerableHit") return false;
@@ -157,6 +158,7 @@ class DamageFrames {
         var chosen:Visual = null, bestRank = -1;
         var firstId = "", otherId = "";
         var sameInstance = true, sameId = true, sameOrigin = true;
+        var origins:Array<String> = [];
         for (v in group) {
             if (v.time > amount.time + WINDOW || amount.time > v.time + WINDOW
                 || (hit.attack != null && v.attack != null && hit.attack != v.attack)
@@ -167,7 +169,9 @@ class DamageFrames {
                 chosen = v; bestRank = rank;
                 firstId = v.id; otherId = "";
                 sameInstance = true; sameId = true; sameOrigin = true;
+                origins = [v.origin];
             } else if (rank == bestRank) {
+                if (origins.indexOf(v.origin) < 0) origins.push(v.origin);
                 if (otherId == "" && v.id != firstId) otherId = v.id;
                 if (v.skill != chosen.skill) sameInstance = false;
                 if (v.id != chosen.id) sameId = false;
@@ -178,6 +182,7 @@ class DamageFrames {
         if (chosen == null || (!sameId && !sameOrigin)) {
             hit.unmatched = chosen == null ? "no compatible hit effect" : OVERLAP;
             if (chosen != null && otherId != "") hit.overlapExamples = firstId + ", " + otherId;
+            if (chosen != null) hit.candidates = origins;
             return false;
         }
         // Repeated casts and status ticks may use separate runtime objects for the same skill ID.

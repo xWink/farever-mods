@@ -13,6 +13,8 @@ class DisplayHit {
     public var originId:String = "";
     public var unmatched:String = "";
     public var overlapExamples:String = "";
+    /** Every skill that could equally explain an ambiguous hit. */
+    public var candidates:Array<String> = [];
     public var amount:Float;
     public var critical:Bool;
     public var attack:Null<Bool>;
@@ -42,6 +44,12 @@ class DisplayHit {
     public inline function fallbackSkill():String {
         if (skillId != "") return skillId;
         return attack == true ? "Basic attack (unspecified)" : "Unknown damage";
+    }
+    /** The meter's source for an unidentified hit: its competing skills when they can be named. */
+    public function meterSkill():String {
+        if (skillId != "") return skillId;
+        var overlap = OverlapSkill.id(candidates);
+        return overlap != "" ? overlap : fallbackSkill();
     }
     public inline function matchDetail():String
         return overlapExamples == "" ? unmatched : unmatched + " (" + overlapExamples + ")";
