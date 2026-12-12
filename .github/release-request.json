@@ -1,7 +1,7 @@
 {
-  "project": "more-settings",
-  "version": "1.23.4",
-  "commit": "8f800ae0eca20014e96e420f499edcb0a176c48c",
-  "notes": "Fixed an issue where the Dec. 8 update made the leave dungeon button disappear",
+  "project": "dps-meter",
+  "version": "1.12.4",
+  "commit": "2291c5749bc6d7823f838f1fe62308f903d630ac",
+  "notes": "Reduce amount of \"Unknown damage\" appearing in combat logs",
   "dry_run": false
 }
