@@ -41,6 +41,7 @@ typedef MoreSettingsConfig = {
     var leaveRiftButton:Bool;
     var hideUiKey:Dynamic;
     var fieldOfView:Int;
+    var cameraSmoothing:Int;
     var riftHideAllyAttacks:Bool;
     var riftHideAllyBuffs:Bool;
     var riftHideAllies:Bool;
@@ -95,6 +96,7 @@ class SettingsData {
         leaveDungeonButton: true,
         leaveRiftButton: true,
         fieldOfView: 100,
+        cameraSmoothing: CameraSmoothing.NATIVE_SPEED,
         hideUiKey: 113, // hxd.Key.F2
         riftHideAllyAttacks: false, riftHideAllyBuffs: false, riftHideAllies: false,
         riftHideOwnAttacks: false, riftHideOwnBuffs: false,
@@ -107,6 +109,7 @@ class SettingsData {
     public static function normalize(config:MoreSettingsConfig):Void {
         // Preserve legacy keys and validate Farever-style modifier bindings.
         config.fieldOfView = Std.int(Math.max(50, Math.min(150, config.fieldOfView)));
+        config.cameraSmoothing = CameraSmoothing.normalizeSpeed(Reflect.field(config, "cameraSmoothing"));
         config.hideUiKey = Hotkey.normalize(config.hideUiKey, 113);
         config.socialInteractKey = Hotkey.normalize(config.socialInteractKey);
         config.skillProcAlertSize = Std.int(Math.max(50, Math.min(200, config.skillProcAlertSize)));

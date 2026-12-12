@@ -70,6 +70,18 @@
       }
     },
     {
+      "key": "cameraSmoothing",
+      "type": "slider",
+      "label": "Mouse camera smoothing",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "tooltip": {
+        "enabled": true,
+        "tooltipText": "How fast the camera follows your mouse. 0 turns smoothing off, so the camera turns exactly with your mouse. Lower values glide more, higher values feel snappier. 20 is the game's default. Gamepad and aiming skills are not affected."
+      }
+    },
+    {
       "type": "title",
       "label": "Combat"
     },

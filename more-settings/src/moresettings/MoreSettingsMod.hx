@@ -14,6 +14,7 @@ class MoreSettingsMod {
     static var hideUi = new HideUiBinding();
     static var reportedInputError:Bool = false;
     static var reportedDamageNumberError:Bool = false;
+    static var cameraSmoothingFailed:Bool = false;
 
     static function main():Void {
         var imported = ConfigMigration.importLegacy("more-audio-settings");
@@ -76,6 +77,20 @@ class MoreSettingsMod {
     static function adjustFieldOfView(instance:Dynamic, result:Float):Float {
         // Explicit cinematic/ability overrides keep their native framing.
         return CameraFov.adjust(result, G.number(G.field(instance, "overrideFov")), config.fieldOfView);
+    }
+
+    // GameCamera.getLookResponsiveness returns AimResponsiveness itself while aiming and only calls this
+    // base method otherwise, so aiming skills keep their native snap.
+    @:hlx.prefix(client.BaseCamera.getLookResponsiveness)
+    static function mouseLookResponsiveness(instance:Dynamic):HlxPrefixResult<Float> {
+        if (cameraSmoothingFailed) return Continue;
+        var value = CameraSmoothing.responsiveness(config.cameraSmoothing);
+        if (value == null) return Continue;
+        // Gamepad turning and the character-edit camera keep native smoothing.
+        var mouseCamera = false;
+        try mouseCamera = G.isA(instance, "client.GameCamera") && G.staticCall("gamepad.Pad", "get_active", []) != true
+        catch (error:Dynamic) cameraSmoothingError(error);
+        return mouseCamera ? SkipWith(value) : Continue;
     }
 
     @:hlx.prefix(HText.cleanPlayerText)
@@ -222,6 +237,12 @@ class MoreSettingsMod {
             reportedDamageNumberError = true;
             trace("[More Settings] Damage numbers: " + Std.string(error));
         }
+    }
+
+    // A failed lookup (e.g. gamepad.Pad renamed by a game update) hands the camera back to the game for the session.
+    static function cameraSmoothingError(error:Dynamic):Void {
+        cameraSmoothingFailed = true;
+        trace("[More Settings] Camera smoothing disabled: " + Std.string(error));
     }
 
     @:hlx.postfix(lib.Input.getBindings)

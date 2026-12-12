@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a **Mouse camera smoothing** slider under General. 0 turns smoothing off, so the camera turns exactly with the mouse, as it already does for aiming skills. 5–100 set a custom speed, and the default of 20 keeps the game's smoothing. Gamepad play and aiming skills keep the native behavior.
 - Added comma thousands separators to boss HP numbers, e.g. `123,456 (100%)`.
 - Added **Show boss health** under General (off by default), displaying current boss HP before the native percentage and retaining shield information. Supports live toggling and both clients.
 - Renamed More Audio Settings to More Settings across source, configuration display name, build output, workflow, artifact, and release ZIP.
