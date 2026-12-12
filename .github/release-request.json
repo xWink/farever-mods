@@ -1,7 +1,7 @@
 {
-  "project": "dps-meter",
-  "version": "1.12.4",
+  "project": "more-settings",
+  "version": "1.24.0",
   "commit": "2291c5749bc6d7823f838f1fe62308f903d630ac",
-  "notes": "Reduce amount of \"Unknown damage\" appearing in combat logs",
+  "notes": "Added option to adjust mouse camera smoothing, thank you Timo!",
   "dry_run": false
 }
