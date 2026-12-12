@@ -140,6 +140,8 @@ class NativeCombatMetadata {
     }
     public static function skillName(id:String):String {
         if (id == "ConsumeItem") return "Use item";
+        var overlap = OverlapSkill.name(id, skillName);
+        if (overlap != null) return overlap;
         // Names live directly in texts.name. Do not manufacture a native
         // SkillSpec (with typed mastery arrays) just to read a display string:
         // a bridge/type failure there used to discard even simple valid names.
@@ -217,6 +219,7 @@ class NativeCombatMetadata {
         return result;
     }
     public static function skillIcon(id:String):Dynamic {
+        if (OverlapSkill.parts(id) != null) return null; // No single skill's icon is correct.
         try {
             var inf = skillDefinition(id);
             if (inf == null && itemDefinition(id) != null) return itemIcon(id);

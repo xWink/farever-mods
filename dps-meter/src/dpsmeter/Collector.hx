@@ -566,7 +566,7 @@ class Collector {
             var origin = NativeCasts.id(NativeCasts.origin(owner.skill));
             if (origin != "") skillId = origin;
         }
-        if (skillId == "") skillId = damage.fallbackSkill();
+        if (skillId == "") skillId = damage.meterSkill();
         if (config.debug && uid == model.me && damage.skillId == "" && damage.unmatched != "" && now >= nextDamageDiagnostic) {
             nextDamageDiagnostic = now + 2;
             trace('[DPS Meter] Personal damage: ${damage.amount}, ${damage.affinity}, attack=${damage.attack}: ${damage.matchDetail()}');
