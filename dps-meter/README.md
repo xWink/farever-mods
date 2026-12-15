@@ -12,19 +12,25 @@ A native party damage/healing meter with fight history, detailed reports, and Fa
 - Detailed reports with graphs, a continuously scrolling event list with a scrollbar, and event filters including source and target. Selecting a graph applies matching event filters, which remain individually editable. Click the graph to jump to that time, or expand an event for its details. Buff/debuff graphs show each target's uptime percentage over the full fight, counting overlapping instances only once.
 - Party Ready Check with a countdown and optional audio. The leader can type `rc`; players respond with `r` or `nr`, or use the popup buttons. Use `cancelrc` to cancel.
 
-Reports reflect events observed by your client, so totals can differ between players. Older logs may not contain every detail available in new reports. In detailed reports, **Damage dealt** initially selects **You**; select another source or **All sources** to see recorded party hits.
+The local meter records outgoing damage from your hero and units you control. Seeing an ally's hit effect alone does not supply their damage amount. **Damage dealt** initially selects **You**. Select another source or **All sources** to see other players' hits when the report contains them. Older logs may lack some event details.
 
-On the December client, a damage message identifies the attacker and the exact amount but can omit the skill. The meter matches hit effects within 120 ms. It can wait up to 240 ms for competing hits to settle while keeping the original hit timestamps. Unresolved hits still count toward total damage and appear as **Unknown damage**.
+## Why some damage is Unknown
 
-When several of your hits overlap on one enemy, the meter checks which effects could have produced each hit. For example, applying Hemorrhage confirms a direct critical hit, so a nearby bleed tick cannot take credit for that hit. For groups of up to ten effects, the meter checks one-to-one pairings and assigns a skill only where all valid pairings agree. Server-confirmed area hits, weapon triggers and critical-hit requirements help separate similar effects. Detailed reports show the evidence used.
+Farever's December 3, 2026 update removed the skill ID from networked damage messages. Your client still receives **who dealt the damage and how much they dealt**. The game sends skill effects separately. The meter uses them to name hits, including hits from units you control. A missing skill name does not reduce your recorded damage or DPS.
 
-Some swings trigger several effects, such as Burning Appetite and Purging Strikes or Queen's Decree and Seal of Wrath. The meter checks the active buffs, expected hits and corresponding effects on that enemy before using their observed order. A consumed Spark mark can also identify a unique matching damage amount.
+| In the report | What it means |
+| --- | --- |
+| A named skill or item | The client supplied an ID locally or the meter matched the hit to supporting evidence. The breakdown can group a child effect under its parent ability, summon or item. |
+| **Basic attack (unspecified)** | The game flagged a basic attack, but the meter could not identify the exact swing or combo. |
+| **Unknown damage** | The meter couldn't identify the skill, and the game didn't flag the hit as a basic attack. Evidence may be missing, late or consistent with several skills. |
 
-For overlapping Mage hits, the meter checks which enemy received the Pyroclasm debuff or the slow from Power of the Tides. It also distinguishes hits that build Flame Bomb stacks from the explosion. A detonation can resolve a tie only when the meter also sees a matching effect on that enemy. The meter checks Spark Beam mastery values against individual hits and leaves ambiguous matches unresolved.
+The meter looks for effects on the same target from the same attacker within **120 ms** of the hit. It can wait up to **240 ms** to see whether another hit needs the same effect. The original hit time stays in the log. A skill icon beside a floating number can come from a separate visual match, so it doesn't guarantee that the game identified the skill for that amount.
 
-The meter checks damage type on each effect. An electric animation can still deliver a physical hit. A knockback or status application with no damage value cannot claim an adjacent hit. Confirmed bee and imp attacks count as summon damage and stay separate from weapon swings.
+For example, applying Hemorrhage identifies a direct critical hit. If a bleed tick lands at the same time, the meter can rule it out for that hit. It also checks weapon and talent triggers, projectile impacts, area hits, status changes and consumed Spark Cube marks. When several effects overlap, the meter checks whether they can account for all the hits on that enemy. If multiple skills still fit a hit and have no common origin, it stays unresolved.
 
-A server-confirmed projectile impact or an immediate targeted skill step can identify an isolated local hit even when its visual is missing. The meter also checks confirmations for impacts the client predicted. For volleys of two to six identical projectiles without visuals, the confirmations must account for every hit on that enemy. Other overlapping hits require additional evidence. For example, Tear Reality can use its debuff and hit effect to distinguish itself from Brood Leap. Some talents also replicate a fraction of a specific hit, which can identify Shadow Blades or Hemorrhage when the value matches a single packet.
+To investigate a fight, open its detailed report, select **Damage dealt** and **You**, then expand an event. Look for **Attributed via** on supported matches or the reason a hit stayed Unknown. When reporting an issue, include the matching `fight_*.json` and `fight_*.json.timeline` files from the [history folder](#saved-logs).
+
+See [How DPS Meter identifies damage sources](https://github.com/xWink/farever-mods/blob/main/dps-meter/damage-attribution.md) for the matching rules, class and weapon examples, and limits of saved logs.
 
 ## Fareverly
 
