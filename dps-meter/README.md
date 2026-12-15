@@ -18,7 +18,9 @@ On the December client, a damage message identifies the attacker and the exact a
 
 For overlapping Mage hits, the meter checks which enemy received the Pyroclasm debuff or the slow from Power of the Tides. It also distinguishes hits that build Flame Bomb stacks from the explosion. A detonation can resolve a tie only when the meter also sees a matching effect on that enemy. The meter checks Spark Beam mastery values against individual hits and leaves ambiguous matches unresolved.
 
-Confirmed bee attacks still count as summon damage and no longer compete with weapon swings for on-hit effects. Tear Reality can use its target debuff to distinguish its damage from a simultaneous Brood Leap tick.
+The meter checks damage type on each effect. An electric animation can still deliver a physical hit. A knockback or status application with no damage value cannot claim an adjacent hit. Confirmed bee and imp attacks count as summon damage and stay separate from weapon swings.
+
+A server-confirmed projectile impact or an immediate targeted skill step can identify an isolated local hit even when its visual is missing. Overlapping hits require additional evidence on the same victim. For example, Tear Reality can use its debuff and hit effect to distinguish itself from Brood Leap. Some talents also replicate a fraction of a specific hit, which can identify Shadow Blades or Hemorrhage when the value matches a single packet.
 
 ## Fareverly
 
@@ -47,3 +49,13 @@ Also available on [Nexus Mods](https://www.nexusmods.com/farever/mods/11).
 Install the **complete ZIP**, including `hlx/plugins/dps-meter/`. The bundled desktop plugin is required; no separate uploader application is needed.
 
 See [Building](../README.md#building) for source builds and tests.
+
+## Testing ability attribution
+
+Run `haxe test.hxml` from this directory for the normal regression suite. For a full offline pass after a game update, point `FAREVER_CDB` at a local, extracted CastleDB JSON file. Optionally set `FAREVER_AUDIT_TSV` to a new report path.
+
+```sh
+FAREVER_CDB=/path/to/data.cdb FAREVER_AUDIT_TSV=ability-checks.tsv haxe test-abilities.hxml
+```
+
+The audit reads every skill definition and runs synthetic packets through the meter. It checks normal and heroic effects, timing, collisions, missing visuals, target identity, attack flags and effect counts. Each row reports which explicit step and projectile paths worked without visuals. Enemy definitions use the same simulated local source to exercise their effect shapes. Live server notification timing still needs in-game verification. Game scripts are never executed. The database and report stay local.

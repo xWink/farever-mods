@@ -172,6 +172,18 @@ class DamageProcsTest {
         fx(a,bee,1.01); fx(a,axe,1.02); fx(a,priest,1.03); frames.flush(1.24);
         check(first.skillId == "" && second.skillId == "", "The bee cannot initiate the hero's proc sequence");
 
+        for (source in ["Trinket_Bee","Staff_SummonDemon_Skill2","VesselPotion","VesselPotion_Status"]) {
+            reset(); buffs();
+            var id = source == "Trinket_Bee" ? beeId : "Summon_Imp_Auto";
+            var bolt = packet(a,.95,188,true,null,"Magic");
+            packet(a,1.,100,true);
+            first = packet(a,1.0004,202); second = packet(a,1.0008,41);
+            fx(a,attackFx(id,source),1.01); fx(a,axe,1.02); fx(a,priest,1.03);
+            frames.flush(1.22);
+            check(first.skillId == A && second.skillId == P && bolt.skillId == id && bolt.originId == source,
+                'Confirmed summon from $source cannot take credit for a weapon swing');
+        }
+
         var tear = "GA_Demon_Skill1", leap = "GM_MassGrab_Skill2";
         function physicalFx(id:String, t:Float):Void
             frames.visual(a,{skill:status(id,me),affinity:"Physical"},t);

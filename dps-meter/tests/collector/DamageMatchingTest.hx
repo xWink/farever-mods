@@ -76,6 +76,29 @@ class DamageMatchingTest {
         fx(1., SMITE); fx(1., VERDICT); packet(1., 20); packet(1., 80);
         expect("Simultaneous indistinguishable hits", ["Unknown damage", "Unknown damage"], [20., 80.]);
 
+        for (split in [false,true]) {
+            packet(1., 30); packet(1.05, 22); fx(1.065, VERDICT);
+            if (split) frames.flush(1.121);
+            expect("One visual shared between two packets", ["Unknown damage","Unknown damage"], [30.,22.]);
+        }
+        packet(1.,23); fx(1.08, SMITE); packet(1.15,30,"Magic",SMITE);
+        frames.flush(1.16);
+        expect("A later named hit can reserve the lone delayed visual", ["Unknown damage",SMITE], [23.,30.]);
+
+        // The animation can have an entirely different affinity. Match the
+        // damage definition and ignore a simultaneous pure knockback.
+        var katana = {__type:"st.skill.Skill", owner:me, kind:"Katana_Hasaki_Skill2", inf:{baseAttack:false}};
+        var control = {__type:"st.skill.Skill", owner:me, kind:"DA_Water_Skill1", inf:{baseAttack:false}};
+        frames.visual(target, {skill:katana, affinity:"Electric",
+            step:{inf:{effects:[{effect:0, affinity:"Physical", scaling:[{ratio:.7}]}]}}},1.);
+        frames.visual(target, {skill:control, step:{inf:{effects:[{effect:0, scaling:[]}]}}},1.);
+        packet(1.,30,"Physical"); packet(1.02,14,"Magic");
+        expect("Damage affinity and control-only effects", [katana.kind,"Unknown damage"], [30.,14.]);
+        frames.visual(target, {skill:katana, affinity:"Magic",
+            step:{inf:{effects:[{effect:0, affinity:"Magic", scaling:[], dynVal:1}]}}},1.);
+        packet(1., 8);
+        expect("Dynamic damage survives the utility filter", [katana.kind], [8.]);
+
         if (failures.length > 0) throw failures.join("\n");
         Sys.println('Damage matching: $checks checks passed');
     }

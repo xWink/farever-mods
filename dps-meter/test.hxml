@@ -251,3 +251,27 @@
 --macro haxe.macro.Compiler.allowPackage('hl')
 -main MageDamageTest
 --interp
+--next
+-cp src
+-cp ../shared/src
+-cp tests
+-cp tests/collector
+--macro haxe.macro.Compiler.allowPackage('hl')
+-main DamageDebuffsTest
+--interp
+--next
+-cp src
+-cp ../shared/src
+-cp tests
+-cp tests/collector
+--macro haxe.macro.Compiler.allowPackage('hl')
+-main DamageProjectileTest
+--interp
+--next
+-cp src
+-cp ../shared/src
+-cp tests
+-cp tests/collector
+--macro haxe.macro.Compiler.allowPackage('hl')
+-main DamageTargetsTest
+--interp

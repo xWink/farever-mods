@@ -9,6 +9,13 @@ class DamageEvidenceTest {
     static inline var VERDICT = "Priest_RadiantVerdict";
     static inline var COMBO = "GA_Demon_Combo";
     static inline var APPETITE = "GA_Demon_Combo_Status";
+    static inline var BLOODFEAST = "Warrior_Talent_Bloodfeast";
+    static inline var SERRATED = "Rogue_Talent_Serrated_Bladestorm";
+    static inline var VITALITY = "Rogue_Talent_Assassins_Vitality";
+    static inline var BLADES = "Rogue_Talent_Shadow_Blades";
+    static inline var HIVE = "Infusion_Bee_DPS_Dot";
+    static inline var EXPULSE = "Book_WaterOrbs_Skill2";
+    static inline var FERVENT = "Fists_LightMonk_Combo";
     static var me = {__uid:"9007199254740993", player:{isMe:true}};
     static var ally = {__uid:"9007199254740992", player:{isMe:false}};
     static var checks = 0;
@@ -24,6 +31,94 @@ class DamageEvidenceTest {
     }
     static function burn(target:String):Dynamic {
         return {kind:BURN, owner:{__uid:target}, weakInstigator:me.__uid};
+    }
+    static function copiedDamage():Void {
+        function packet(affinity:String, attack:Bool):DisplayHit {
+            var h = hit(251);
+            h.affinity = affinity;
+            h.attack = attack;
+            return h;
+        }
+        function witness(kind:String, rank:Int, ratio:Float):Dynamic {
+            var s = skill(kind);
+            s.internalRank = rank;
+            s.inf.vars = {};
+            Reflect.setField(s.inf.vars, switch kind {
+                case HIVE, FERVENT: "var1";
+                case VITALITY: "heal";
+                default: "damage";
+            }, ratio);
+            if (kind == HIVE) {
+                s.owner = {__uid:"a"};
+                s.weakInstigator = me.__uid;
+            }
+            return s;
+        }
+        var ev = new DamageEvidence();
+        for (row in [
+            {kind:BLOODFEAST, rank:1, ratio:.15, affinity:"Raw", id:"Warrior_Hemorrhage_Status"},
+            {kind:BLOODFEAST, rank:2, ratio:.30, affinity:"Magic", id:"Warrior_Talent_InfusedWound_Status"},
+            {kind:SERRATED, rank:1, ratio:.17, affinity:"Physical", id:BLADES},
+            {kind:SERRATED, rank:2, ratio:.35, affinity:"Physical", id:BLADES},
+            {kind:VITALITY, rank:1, ratio:.1, affinity:"Physical", id:BLADES},
+            {kind:VITALITY, rank:2, ratio:.2, affinity:"Physical", id:BLADES},
+            {kind:EXPULSE, rank:3, ratio:1., affinity:"Magic", id:"Book_WaterOrbs_Skill2_Recast"},
+            {kind:FERVENT, rank:3, ratio:.25, affinity:"Physical", id:FERVENT},
+            {kind:HIVE, rank:3, ratio:.5, affinity:"Magic", id:HIVE}
+        ]) {
+            for (mode in 0...12) {
+                var s = witness(row.kind, row.rank, row.ratio);
+                var h = packet(row.affinity, row.kind == FERVENT);
+                var target = "a";
+                switch mode {
+                    case 1: h.attack = !h.attack;
+                    case 2: h.attack = null;
+                    case 3: h.affinity = "Light";
+                    case 4: h.amount += .001;
+                    case 5: h.skillId = "Confirmed";
+                    case 6: if (row.kind == HIVE) s.weakInstigator = ally.__uid; else s.owner = ally;
+                    case 7: s.inf.vars = {};
+                    case 8: h.incomingOnly = true;
+                    case 9: h.blocker = "DamageDodge";
+                    case 10: target = "0";
+                    case 11: if (row.rank == 3) s.internalRank = 2; else s.simulatingServer = true;
+                }
+                ev.changed(s, 1, 0., 251 * row.ratio, 1.);
+                ev.resolve([h], [1.], [target], 1.13);
+                check(h.skillId == (mode == 0 ? row.id : mode == 5 ? "Confirmed" : "")
+                    && (h.evidence != "") == (mode == 0) && !ev.pending(), 'Copied damage from ${row.kind}, mode $mode');
+            }
+        }
+        // Bloodfeast stores the same fraction of both kinds of Hemorrhage.
+        // An already identified tick can still be the source of that value.
+        var raw = packet("Raw",false), magic = packet("Magic",false);
+        raw.skillId = "Warrior_Hemorrhage_Status";
+        ev.changed(witness(BLOODFEAST,2,.3),1,0.,75.3,1.);
+        ev.resolve([raw,magic],[1.,1.05],["a","b"],1.13);
+        ev.resolve([magic],[1.05],["b"],1.2);
+        check(magic.skillId == "" && !ev.pending(), "Hemorrhage variants compete across targets and flushes");
+
+        var blade = packet("Physical",false), splash = packet("Raw",false);
+        ev.changed(witness(SERRATED,2,.35),1,0.,87.85,1.);
+        ev.changed(witness(VITALITY,2,.2),1,0.,50.2,1.);
+        ev.resolve([blade,splash],[1.,1.],["a","b"],1.13);
+        check(blade.skillId == BLADES && splash.skillId == "" && !ev.pending(), "Both observations identify the same blade");
+
+        var other = packet("Magic",false);
+        ev.changed(witness(HIVE,3,.5),1,0.,125.5,1.);
+        ev.resolve([magic,other],[1.,1.],["a","b"],1.13);
+        check(magic.skillId == HIVE && magic.originId == "Infusion_Bee_DPS" && other.skillId == "",
+            "Only the tick on the Hive Venom owner seeds the splash");
+        ev.changed(witness(EXPULSE,3,1.),1,0.,251.,1.);
+        ev.changed(witness(HIVE,3,.5),1,0.,125.5,1.);
+        ev.resolve([other],[1.],["a"],1.13);
+        check(other.skillId == "" && !ev.pending(), "Conflicting Expulse and Hive Venom evidence stays unresolved");
+        var dot = witness(HIVE,3,.5);
+        dot.weakInstigator = ally.__uid;
+        ev.changed(dot,1,0.,125.5,1.);
+        dot.weakInstigator = me.__uid;
+        ev.resolve([other],[1.],["a"],1.13);
+        check(other.skillId == "" && !ev.pending(), "A Hive Venom refresh cannot inherit someone else's tick");
     }
     static function main():Void {
         var byId:Map<String, Dynamic> = ["Priest_Talent_BurningRays" => {vars:{damage:.5}}];
@@ -124,6 +219,7 @@ class DamageEvidenceTest {
         change(skill(SOOTHE), 60.6);
         evidence.resolve([unnamed],[1.],["a"],1.02,true);
         check(!evidence.pending() && unnamed.skillId == SUN, "Encounter boundary drains matching evidence");
+        copiedDamage();
         Sys.println('Damage evidence: $checks checks passed');
     }
 }

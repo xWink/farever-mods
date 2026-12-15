@@ -13,9 +13,8 @@ private typedef Trigger = {time:Float, pair:String, id:String};
  * for one swing, never animations from adjacent swings.
  */
 class DamageProcs {
-    static inline var TEAR = "GA_Demon_Skill1";
-    static inline var TEAR_STATUS = "GA_Demon_Skill1_Status";
     static inline var BEE = "SummonBee_HoneyBolt";
+    static inline var IMP = "Summon_Imp_Auto";
     static inline var SUMMON = -1;
     static inline var APPETITE = "GA_Demon_Combo_Status";
     static inline var PURGING = "Priest_Talent_PurgingStrikes_Status";
@@ -36,31 +35,12 @@ class DamageProcs {
         cues.resize(0);
     }
 
-    public function applied(status:Dynamic, id:String, now:Float, amounts:Array<Amount>):Void {
-        if (id != APPETITE && id != PURGING && id != MELTING && id != TEAR_STATUS) return;
+    public function applied(status:Dynamic, id:String, now:Float):Void {
+        if (id != APPETITE && id != PURGING && id != MELTING) return;
         var owner = G.field(status, "owner");
         var source = G.text(G.field(status, "weakInstigator")), target = G.uid(owner);
         if (source == "" || source == "0" || target == "" || target == "0") return;
-        if (id == TEAR_STATUS) {
-            // This status is applied *after* damage. Inspect only the last 5 ms,
-            // counting already named and ambiguous hits in the uniqueness check.
-            var i = amounts.length, found:Amount = null;
-            var pair = source + "/" + target;
-            while (i > 0) {
-                var a = amounts[--i];
-                if (a.time < now - BURST) break;
-                if (a.pair != pair || a.time > now) continue;
-                var h = a.hit;
-                if (h.attack == true || h.incomingOnly || h.amount <= 0 || h.blocker != ""
-                    || (h.affinity != "Physical" && h.damageType != "physical" && h.affinity != "" && h.affinity != null)) continue;
-                if (found != null) { found.tear = false; a.tear = false; continue; }
-                found = a;
-            }
-            // A second status observation must never revive an ambiguous packet.
-            if (found != null && found.tear != false && found.hit.attack == false && found.hit.affinity == "Physical"
-                && found.hit.skillId == "" && G.field(G.field(found.hit.source, "player"), "isMe") == true)
-                found.tear = found.tear == null;
-        } else if (id == MELTING) {
+        if (id == MELTING) {
             // Melting Faith.onInflictHit only fires for Sunlight hits.
             cues.push({time:now, pair:source + "/" + target, id:SUN});
         } else if (source == target && G.field(G.field(owner, "player"), "isMe") == true) {
@@ -114,26 +94,22 @@ class DamageProcs {
             && (hit.affinity == "Magic" || hit.affinity == "Light");
     }
 
-    public static function tearVisual(a:Amount, group:Array<Visual>):Null<Visual> {
-        var found:Visual = null;
-        for (v in group) if (v.id == TEAR && Math.abs(a.time - v.time) <= DamageFrames.WINDOW) {
-            if (found != null || v.attack != false || v.affinity != "Physical") return null;
-            found = v;
-        }
-        return found;
-    }
-
     // Leave the attack and its effect to the normal matcher. The only exemption
     // is from competing with a player's swing for the same on-hit procs.
-    static function bee(a:Amount, amounts:Array<Amount>, group:Array<Visual>):Bool {
-        if (a.hit.skillId == BEE) return true;
+    static inline function summonAttack(id:String, origin:String):Bool {
+        return (id == BEE && (origin == "GM_MassGrab_Passive" || origin == "Trinket_Bee"))
+            || (id == IMP && (origin == "Staff_SummonDemon_Skill2" || origin == "VesselPotion" || origin == "VesselPotion_Status"));
+    }
+
+    static function summon(a:Amount, amounts:Array<Amount>, group:Array<Visual>):Bool {
+        if (a.hit.skillId == BEE || a.hit.skillId == IMP) return true;
         if (group == null || a.hit.skillId != "" || a.hit.affinity != "Magic") return false;
         var fx:Visual = null;
         for (v in group) {
             if (v.attack == false || Math.abs(v.time - a.time) > DamageFrames.WINDOW
                 || (v.affinity != "Magic" && v.affinity != "")) continue;
             if (fx != null || v.attack != true || v.affinity != "Magic"
-                || v.id != BEE || v.origin != "GM_MassGrab_Passive") return false;
+                || !summonAttack(v.id, v.origin)) return false;
             fx = v;
         }
         if (fx == null) return false;
@@ -186,8 +162,8 @@ class DamageProcs {
                 if (!shared) for (cue in cues) if (cue.pair == a.pair && flag(cue.id) != 0
                     && cue.time >= b.time - DamageFrames.WINDOW && cue.time <= a.time + DamageFrames.WINDOW) { shared = true; break; }
                 if (shared) {
-                    if (bee(a, amounts, group)) { a.buffs = SUMMON; veto = true; break; }
-                    if (j < ready && bee(b, amounts, group)) { b.buffs = SUMMON; continue; }
+                    if (summon(a, amounts, group)) { a.buffs = SUMMON; veto = true; break; }
+                    if (j < ready && summon(b, amounts, group)) { b.buffs = SUMMON; continue; }
                     // Keep looking for a third contender for the same evidence.
                     veto = true;
                     b.buffs = 0;
@@ -210,7 +186,7 @@ class DamageProcs {
             if (a.hit.attack == true) return;
             if (magic(a.hit)) hits.push(a.hit);
         }
-        if (hits.length < 2 || hits.length > 3 || bee(swing, amounts, group)) return;
+        if (hits.length < 2 || hits.length > 3 || summon(swing, amounts, group)) return;
         var seen = 0, steps = 0;
         var outside:Array<Amount> = null;
         if (group != null) for (v in group) {

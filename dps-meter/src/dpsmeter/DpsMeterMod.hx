@@ -156,6 +156,13 @@ class DpsMeterMod {
         return Continue;
     }
 
+    @:hlx.prefix(ent.Projectile.rpcOnHit__impl)
+    static function onProjectileHit(instance:Dynamic, count:Int, position:Dynamic, target:hl.I64):HlxPrefixResult<Void> {
+        if (collector != null && config.enabled)
+            try collector.frames.projectileHit(instance, count, target, haxe.Timer.stamp())
+            catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Projectile impact: " + Std.string(error)); }
+        return Continue;
+    }
     @:hlx.prefix(ent.Unit.rpcDisplayDamage__impl)
     static function onDamage(instance:Dynamic, info:Dynamic):HlxPrefixResult<Void> {
         if (collector != null && config.enabled && info != null && G.field(instance, "simulatingServer") != true)

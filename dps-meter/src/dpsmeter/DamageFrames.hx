@@ -3,7 +3,7 @@ package dpsmeter;
 import dpsmeter.GameAccess as G;
 import haxe.ds.ObjectMap;
 
-typedef Amount = {time:Float, target:Dynamic, pair:String, hit:DisplayHit, buffs:Int, ?tear:Bool};
+typedef Amount = {time:Float, target:Dynamic, pair:String, hit:DisplayHit, buffs:Int, ?debuff:String};
 typedef Visual = {
     time:Float, id:String, origin:String, skill:Dynamic, attack:Null<Bool>, affinity:String, ?contested:Bool, ?payout:{claimed:Bool}
 };
@@ -15,6 +15,8 @@ class DamageFrames {
     public static inline var WINDOW = .12;
     public final evidence = new DamageEvidence();
     final procs = new DamageProcs();
+    final targets = new DamageTargets();
+    final projectiles = new DamageProjectile();
     final markers = new DamageMarkers();
     static inline var OVERLAP = "overlapping skills";
     public static inline var SPARK_MARK = "SparkSurge_Mark";
@@ -37,7 +39,7 @@ class DamageFrames {
     public function clear():Void {
         amounts.resize(0); visuals.clear(); visualCount = 0;
         effects.clear(); baseAttacks.clear(); sparkPayouts.clear();
-        evidence.clear(); procs.clear(); markers.clear();
+        evidence.clear(); procs.clear(); markers.clear(); targets.clear(); projectiles.clear();
     }
     public function packet(target:Dynamic, hit:DisplayHit, now:Float):Void {
         var to = G.uid(target);
@@ -59,15 +61,23 @@ class DamageFrames {
         if (attack != null) baseAttacks.set(id, attack);
         return attack;
     }
+    // Some damage-tagged effects only apply a status or knockback. They
+    // play hit FX but carry no damage payload. Unknown definitions retain
+    // the normal icon fallback.
+    public static function hasPayload(e:Dynamic, allowMissing:Bool = false):Bool {
+        var n = G.field(G.field(e, "scaling"), "length");
+        return (n == null ? allowMissing : n > 0) || G.number(G.field(e, "baseVal")) > 0
+            || G.integer(G.field(e, "dynVal")) > 0;
+    }
+
     function damageEffects(step:Dynamic):Array<DamageEffect> {
         var defs = G.field(G.field(step, "inf"), "effects");
         if (defs == null) return SINGLE;
         var cached = effects.get(defs);
         if (cached != null) return cached;
         cached = [];
-        for (e in G.array(defs)) if (G.field(e, "effect") == 0)
+        for (e in G.array(defs)) if (G.field(e, "effect") == 0 && hasPayload(e, true))
             cached.push({affinity:G.text(G.field(e, "affinity")), heroic:G.field(e, "heroic"), alignment:G.field(e, "alignment")});
-        if (cached.length == 0) cached = SINGLE;
         effects.set(defs, cached);
         return cached;
     }
@@ -108,8 +118,10 @@ class DamageFrames {
             }
             if (slot.alignment != null && G.call("st.skill.BaseSkill", "checkAlignment",
                 G.field(step, "baseSkill"), [target, slot.alignment]) != true) continue;
+            // The icon can be elemental even for a Physical hit. Match the
+            // actual effect first, falling back to the visual only if absent.
             group.push({time:now, skill:skill, id:id, origin:origin, attack:attack,
-                affinity:slot.affinity == "" || (slots.length == 1 && affinity != "") ? affinity : slot.affinity});
+                affinity:slot.affinity == "" ? affinity : slot.affinity});
             visualCount++;
         }
         if (group.length > 0) visuals.set(pair, group);
@@ -118,7 +130,10 @@ class DamageFrames {
     public function statusApplied(status:Dynamic, now:Float):Void {
         var id:String = G.field(status, "kind");
         if (DamageMarkers.relevant(id)) markers.note(status, id, now);
-        else procs.applied(status, id, now, amounts);
+        else {
+            procs.applied(status, id, now);
+            DamageDebuffs.applied(status, id, now, amounts);
+        }
     }
 
     public function statusStacked(status:Dynamic, now:Float):Void {
@@ -130,8 +145,13 @@ class DamageFrames {
         markers.note(status, DamageMarkers.BOMB, now, G.call("st.skill.Status", "getMaxStacks", status) == n);
     }
 
-    public function directStep(skill:Dynamic, step:String, target:Dynamic, now:Float, ?stepIndex:Dynamic, ?variation:String):Void
+    public function directStep(skill:Dynamic, step:String, target:Dynamic, now:Float, ?stepIndex:Dynamic, ?variation:String):Void {
         procs.step(skill, step, target, now, stepIndex, variation);
+        targets.step(skill, step, target, now, stepIndex, variation);
+    }
+
+    public function projectileHit(projectile:Dynamic, count:Int, target:Dynamic, now:Float):Void
+        projectiles.observe(projectile, count, target, now, targets.projectile);
 
     // The cube's mark has exactly one Raw self-hit on Consume. The replicated
     // stop reason can arrive even if the client never plays that hit effect.
@@ -161,7 +181,7 @@ class DamageFrames {
         visualCount++;
     }
 
-    static function affinityRank(v:Visual, hit:DisplayHit):Int {
+    public static function affinityRank(v:Visual, hit:DisplayHit):Int {
         if (v.affinity == "" || hit.affinity == null || hit.affinity == "") return 1;
         if (v.affinity == hit.affinity) return 3;
         if ((v.affinity == "Physical" && hit.damageType == "physical")
@@ -175,6 +195,10 @@ class DamageFrames {
         // These outcomes bypass playHitDamage and contribute no damage. They
         // must not consume the only identifying effect for an adjacent real hit.
         if (hit.blocker == "DamageDodge" || hit.blocker == "InvulnerableHit") return false;
+        if (hit.skillId == "" && amount.debuff != null) {
+            hit.unmatched = "unconfirmed target debuff";
+            return false;
+        }
         var group = visuals.get(amount.pair);
         if (group == null || group.length == 0) {
             hit.unmatched = "no matching hit effect";
@@ -193,7 +217,7 @@ class DamageFrames {
             // An incompatible effect cannot identify this packet and may
             // be the only evidence for the next packet.
             if (rank == 0 && hit.skillId == "") continue;
-            if (hit.bombStack && hit.skillId == "" && (v.contested == true || markers.reserved(v.id, hit.sourceId))) continue;
+            if (hit.skillId == "" && (v.contested == true || (hit.bombStack && markers.reserved(v.id, hit.sourceId)))) continue;
             if (bombOnly) {
                 if (v.id == DamageMarkers.BOMB && v.attack == false && v.affinity == "Magic") {
                     if (bomb == null || Math.abs(v.time - amount.time) < Math.abs(bomb.time - amount.time)) bomb = v;
@@ -224,19 +248,36 @@ class DamageFrames {
             sameId = sameOrigin = true;
             hit.evidence = "Flame Bomb detonation";
         }
-        // Add evidence only for a genuine tie, without changing an already-resolved hit.
-        if (!sameId && !sameOrigin && amount.tear == true && hit.skillId == "" && bestRank == 3) {
-            var tear = DamageProcs.tearVisual(amount, group);
-            if (tear != null) {
-                chosen = tear;
-                sameInstance = sameId = sameOrigin = true;
-                hit.evidence = "Tear Reality debuff";
-            }
-        }
         if (chosen == null || (!sameId && !sameOrigin)) {
             hit.unmatched = chosen == null ? "no compatible hit effect" : OVERLAP;
             if (chosen != null && otherId != "") hit.overlapExamples = firstId + ", " + otherId;
             return false;
+        }
+        // One remaining visual may belong to an adjacent hit whose other
+        // candidates have not arrived. Do not assign it by packet order.
+        if (!hit.bombStack && !hit.bombBurst && hit.skillId == "" && hit.attack != null
+            && chosen.payout == null && amounts.length > slots) {
+            var count = 0, earliest = amount.time, latest = amount.time;
+            for (other in amounts) {
+                if (other.time > chosen.time + WINDOW) break;
+                if (other.pair != amount.pair || other.time < chosen.time - WINDOW) continue;
+                var h = other.hit;
+                if (h.skillId == "" && h.attack == hit.attack && h.blocker == "" && h.amount > 0
+                    && affinityRank(chosen, h) > 0 && (!h.bombStack || !markers.reserved(chosen.id, h.sourceId))) {
+                    count++;
+                    if (other.time < earliest) earliest = other.time;
+                    if (other.time > latest) latest = other.time;
+                }
+            }
+            if (count > slots) {
+                for (v in group) if ((v.attack == null || v.attack == hit.attack) && v.contested != true && v.payout == null
+                    && v.time >= earliest - WINDOW && v.time <= latest + WINDOW && affinityRank(v, hit) > 0) count--;
+                if (count > 0) {
+                    hit.unmatched = OVERLAP;
+                    hit.overlapExamples = chosen.id + ", missing effect";
+                    return false;
+                }
+            }
         }
         // A single callback must not silently go to the first of several
         // stack-building hits. Count unresolved competitors in this window.
@@ -257,7 +298,7 @@ class DamageFrames {
         if (sameId && sameOrigin && group.length > 1 && chosen.payout == null) {
             var oldest:Visual = null;
             for (v in group) {
-                if ((hit.bombStack && v.contested == true) || v.time >= chosen.time || v.time + WINDOW < amount.time || v.id != chosen.id
+                if ((hit.skillId == "" && v.contested == true) || v.time >= chosen.time || v.time + WINDOW < amount.time || v.id != chosen.id
                     || v.origin != chosen.origin || v.attack != chosen.attack || v.affinity != chosen.affinity) continue;
                 oldest = v; break;
             }
@@ -290,7 +331,7 @@ class DamageFrames {
 
     public function flush(now:Float, boundary:Bool = false):Void {
         if (boundary) markers.clear();
-        if (amounts.length == 0 && visualCount == 0 && !evidence.pending() && !procs.pending()) return;
+        if (amounts.length == 0 && visualCount == 0 && !evidence.pending() && !procs.pending() && !targets.pending()) return;
         #if farever_perf var start=amounts.length==0?-1.:haxe.Timer.stamp(), comparisons=0; #end
         var ready = 0;
         while (ready < amounts.length && (boundary || now >= amounts[ready].time + WINDOW)) ready++;
@@ -304,11 +345,17 @@ class DamageFrames {
                 if (a.hit == null) continue;
                 var group = visuals.get(a.pair);
                 if (a.buffs == 0 && (group == null || group.length == 0)) continue;
+                // A late single callback can be shared by two packets even
+                // when those packets are just over one window apart.
+                var lone = group != null && group.length == 1 && a.hit.attack != null && a.hit.skillId == ""
+                    && (group[0].attack == null || group[0].attack == a.hit.attack) && group[0].time <= a.time + WINDOW && affinityRank(group[0], a.hit) > 0
+                    ? group[0] : null;
                 for (j in ready...amounts.length) {
                     var b = amounts[j];
-                    if (b.time > a.time + WINDOW) break;
+                    if (b.time > a.time + WINDOW && (lone == null || b.time > lone.time + WINDOW)) break;
                     if (a.pair == b.pair && ((a.buffs != 0 && b.time <= a.time + DamageProcs.BURST)
-                        || (a.hit.attack == b.hit.attack && (b.hit.skillId != "" || (group != null && group.length > 1))))) {
+                        || (a.hit.attack == b.hit.attack && (b.hit.skillId != "" || (group != null && group.length > 1)
+                            || (lone != null && b.time <= lone.time + WINDOW && affinityRank(lone, b.hit) > 0))))) {
                         ready = i;
                         break;
                     }
@@ -318,14 +365,16 @@ class DamageFrames {
         }
 
         if (evidence.pending() && (ready > 0 || amounts.length == 0 || boundary)) {
-            var hits = [], times = [], targets = [];
+            var hits = [], times = [], targetIds = [];
             for (a in amounts) if (a.hit != null) {
-                hits.push(a.hit); times.push(a.time); targets.push(G.uid(a.target));
+                hits.push(a.hit); times.push(a.time); targetIds.push(G.uid(a.target));
             }
-            evidence.resolve(hits, times, targets, now, boundary);
+            evidence.resolve(hits, times, targetIds, now, boundary);
         }
         if (ready > 0) {
             procs.resolve(amounts, ready, visuals);
+            DamageDebuffs.resolve(amounts, ready, visuals);
+            if (targets.pending()) targets.resolve(amounts, ready, visuals);
             // Reserve effects for confirmed IDs before anonymous amounts.
             for (i in 0...ready) {
                 var a = amounts[i];
@@ -352,13 +401,28 @@ class DamageFrames {
             else {
                 if (boundary && now < amount.time + WINDOW && amount.hit.unmatched != "" && amount.hit.skillId == "")
                     amount.hit.unmatched += " before the encounter or session boundary";
-                // An unresolved earlier stack-building hit can still own a
-                // leftover effect. Don't let a later flush inherit it as proof.
-                if (amount.hit.bombStack && amount.hit.skillId == "" && amount.hit.unmatched == OVERLAP) {
+                // Retire evidence an unresolved packet could still own.
+                // The next flush must not inherit it as a unique match.
+                if (amount.hit.attack != null && amount.hit.skillId == "" && amount.hit.unmatched != "") {
                     var group = visuals.get(amount.pair);
                     if (group != null) for (v in group) {
-                        if (v.attack != true && v.affinity == "Magic" && Math.abs(v.time - amount.time) <= WINDOW
-                            && !markers.reserved(v.id, amount.hit.sourceId)) v.contested = true;
+                        if ((v.attack == null || v.attack == amount.hit.attack) && v.payout == null
+                            && affinityRank(v, amount.hit) > 0 && Math.abs(v.time - amount.time) <= WINDOW
+                            && (!amount.hit.bombStack || !markers.reserved(v.id, amount.hit.sourceId))) {
+                            // A target-specific debuff can reserve its own
+                            // effect before the associated hit is ready.
+                            var reserved = false;
+                            if (amount.debuff == null) for (j in ready...amounts.length) {
+                                var later = amounts[j];
+                                if (later.time > v.time + WINDOW) break;
+                                if (later.pair == amount.pair && later.debuff == v.id
+                                    && later.hit.attack == v.attack && later.hit.affinity == v.affinity) {
+                                    reserved = true;
+                                    break;
+                                }
+                            }
+                            if (!reserved) v.contested = true;
+                        }
                     }
                 }
                 record(amount.target, amount.hit, amount.time);
@@ -366,10 +430,11 @@ class DamageFrames {
         }
         if (ready == amounts.length) amounts.resize(0);
         else if (ready > 0) amounts.splice(0, ready);
-        procs.expire(amounts.length == 0 ? now : amounts[0].time, boundary);
+        var oldest = amounts.length == 0 ? now : amounts[0].time;
+        procs.expire(oldest, boundary);
+        if (targets.pending()) targets.expire(oldest, boundary);
         if (boundary) { visuals.clear(); visualCount = 0; }
         else if (visualCount > 0) {
-            var oldest = amounts.length == 0 ? now : amounts[0].time;
             for (key => group in visuals) {
                 var expired = 0;
                 while (expired < group.length && group[expired].time + WINDOW < oldest) expired++;
