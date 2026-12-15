@@ -205,11 +205,21 @@ class DpsMeterMod {
         if (timeline != null) try timeline.started(instance, result) catch (error:Dynamic) timeline.report(error);
         return result;
     }
+    @:hlx.postfix(st.skill.BaseSkill.onDynValChange)
+    static function damageValue(instance:Dynamic, index:Int, previous:Float, value:Float, result:Void):Void {
+        if (collector != null && config.enabled && index == 1 && previous != value && value > 0)
+            try collector.frames.evidence.changed(instance, index, previous, value, haxe.Timer.stamp())
+            catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Damage value: " + Std.string(error)); }
+    }
+
     @:hlx.postfix(st.skill.BaseSkill.clientsPlayStep__impl)
-    static function recordPassiveProcStep(instance:Dynamic, step:String, rank:Dynamic,
+    static function recordPassiveProcStep(instance:Dynamic, step:String, stepIndex:Dynamic,
         variation:String, target:Dynamic, position:Dynamic, result:Void):Void {
         // The shipped client receives skill steps here. Passive procs can
         // execute without Skill.start; AoE hits and DoT ticks arrive later.
+        if (collector != null && config.enabled && target != null)
+            try collector.frames.directStep(instance, step, target, haxe.Timer.stamp(), stepIndex, variation)
+            catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Damage step: " + Std.string(error)); }
         if (collector != null) try collector.procStep(instance, haxe.Timer.stamp())
             catch (error:Dynamic) trace("[DPS Meter] Proc cast capture: " + Std.string(error));
     }

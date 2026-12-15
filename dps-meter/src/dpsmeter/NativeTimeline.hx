@@ -138,6 +138,7 @@ class NativeTimeline {
         e.amount = avoided ? 0 : hitData.amount;
         e.critical = hitData.critical;
         e.damageType = hitData.damageType;
+        if (hitData.evidence != "") e.damageEvidence = hitData.evidence;
         if (!avoided && e.skill == "Unknown damage" && hitData.unmatched != "") {
             e.unmatchedReason = hitData.matchDetail();
             e.affinity = hitData.affinity;

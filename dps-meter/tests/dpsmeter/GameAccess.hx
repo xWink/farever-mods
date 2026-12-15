@@ -58,6 +58,7 @@ class GameAccess {
             if (instigator == null && field(object.skill, "__type") != "st.skill.Status") instigator = field(object.skill, "owner");
             instigator == null ? null : call("ent.GameObject", "resolveProxy", instigator);
         case "st.skill.BaseSkill.getSourceObject", "st.skill.Skill.getSourceObject": field(object, "owner");
+        case "st.skill.BaseSkill.getPlayStep": array(field(object, "steps"))[args[1]];
         case "st.skill.Status.getSourceObject": field(object, "instigator");
         case "st.skill.BaseSkill.getSourceSkill", "st.skill.Skill.getSourceSkill", "st.skill.Status.getSourceSkill":
             var origin = field(object, "instigatorSkill");

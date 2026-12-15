@@ -14,7 +14,7 @@ A native party damage/healing meter with fight history, detailed reports, and Fa
 
 Reports reflect events observed by your client, so totals can differ between players. Older logs may not contain every detail available in new reports. In detailed reports, **Damage dealt** initially selects **You**; select another source or **All sources** to see recorded party hits.
 
-On the December client, hit effects identify the attacker and skill. The meter only adds damage when the client receives the exact amount.
+On the December client, a damage message identifies the attacker and the exact amount but can omit the skill. The meter matches hit effects within 120 ms. When several effects overlap, it also checks targeted skill steps, active buffs and values from specific talents. For example, a swing can trigger both Burning Appetite and Purging Strikes. The meter uses their observed order only when it sees the corresponding effects and the expected number of hits on that target. Detailed reports show the evidence for these matches. Unresolved hits still count toward total damage and appear as **Unknown damage**.
 
 ## Fareverly
 

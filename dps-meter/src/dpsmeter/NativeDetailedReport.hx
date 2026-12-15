@@ -269,6 +269,7 @@ class NativeDetailedReport {
         if (source != "" || target != "") details.push((source == "" ? "Unknown source" : source) + (target == "" ? "" : " → " + target));
         var outcome = DetailedReport.outcome(e);
         if (outcome != "") details.push("Outcome: " + outcome);
+        if (e.damageEvidence != null && e.damageEvidence != "") details.push("Attributed via " + e.damageEvidence);
         if (e.unmatchedReason != null && e.unmatchedReason != "") {
             var affinity = e.affinity == null || e.affinity == "" ? "" : " (" + e.affinity + ")";
             details.push(e.unmatchedReason.charAt(0).toUpperCase() + e.unmatchedReason.substr(1) + affinity);

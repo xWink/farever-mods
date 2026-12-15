@@ -243,8 +243,9 @@ class Collector {
     }
 
     public function statusApplied(status:Dynamic, refreshed = false):Void {
-        if (!config.enabled || hero == null || status == null || G.field(status, "simulatingServer") == true
-            || G.call("st.skill.Status", "isPeriodic", status) != true) return;
+        if (!config.enabled || hero == null || status == null || G.field(status, "simulatingServer") == true) return;
+        frames.statusApplied(status, haxe.Timer.stamp());
+        if (G.call("st.skill.Status", "isPeriodic", status) != true) return;
         var origin = NativeCasts.origin(status);
         // Active abilities already count at Skill.start. Passive DoTs/HoTs have
         // no such activation: count each application/refresh, never each tick.

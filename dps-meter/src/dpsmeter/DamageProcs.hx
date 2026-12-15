@@ -1,0 +1,227 @@
+package dpsmeter;
+
+import dpsmeter.GameAccess as G;
+import dpsmeter.DamageFrames.Amount;
+import dpsmeter.DamageFrames.Visual;
+import gamecompat.GameEnum;
+
+private typedef Trigger = {time:Float, pair:String, id:String};
+
+/**
+ * Only the local hero's on-hit effects participate. The outer 120 ms window
+ * tolerates late visuals. The much shorter burst groups server notifications
+ * for one swing, never animations from adjacent swings.
+ */
+class DamageProcs {
+    static inline var APPETITE = "GA_Demon_Combo_Status";
+    static inline var PURGING = "Priest_Talent_PurgingStrikes_Status";
+    static inline var FLAMING = "Enchant_FlamingWeapon";
+    static inline var SUN = "Priest_Talent_Sunlight_Status";
+    static inline var MELTING = "Priest_Talent_MeltingFaith_Status";
+    public static inline var BURST = .005;
+    var appetite:Dynamic;
+    var purging:Dynamic;
+    var appetiteFirst = false;
+    var cues:Array<Trigger> = [];
+
+    public function new() {}
+
+    public function clear():Void {
+        appetite = purging = null;
+        appetiteFirst = false;
+        cues.resize(0);
+    }
+
+    public function applied(status:Dynamic, now:Float):Void {
+        var id = G.field(status, "kind");
+        if (id != APPETITE && id != PURGING && id != MELTING) return;
+        var owner = G.field(status, "owner");
+        var source = G.text(G.field(status, "weakInstigator")), target = G.uid(owner);
+        if (source == "" || source == "0" || target == "" || target == "0") return;
+        if (id == MELTING) {
+            // Melting Faith.onInflictHit only fires for Sunlight hits.
+            cues.push({time:now, pair:source + "/" + target, id:SUN});
+        } else if (source == target && G.field(G.field(owner, "player"), "isMe") == true) {
+            if (id == APPETITE && appetite != status) {
+                appetite = status;
+                appetiteFirst = purging == null;
+            } else if (id == PURGING && purging != status) {
+                purging = status;
+                appetiteFirst = appetite != null;
+            }
+        }
+    }
+
+    public function removed(status:Dynamic):Void {
+        if (status == appetite) appetite = null;
+        if (status == purging) purging = null;
+    }
+
+    // Save the buff state before the combo grants or refreshes its own buffs.
+    public function snapshot(hit:DisplayHit):Int {
+        if (hit.attack != true || hit.incomingOnly || hit.amount <= 0 || hit.blocker != ""
+            || (appetite == null && purging == null) || G.field(G.field(hit.source, "player"), "isMe") != true) return 0;
+        if (appetite != null && purging != null && !appetiteFirst) return 0;
+        return (appetite != null ? 1 : 0) | (purging != null ? 2 : 0);
+    }
+
+    /** clientsPlayStep delivers an explicit weak target before localPlayStep
+        schedules the effect. A step and its eventual FX are one piece of
+        evidence, never two hit slots. Exclude area, delayed and looping steps. */
+    public function step(skill:Dynamic, step:String, weak:Dynamic, now:Float, stepIndex:Dynamic, variation:String):Void {
+        var id = G.text(G.field(skill, "kind"));
+        if ((id != APPETITE && id != PURGING && id != FLAMING)
+            || G.field(skill, "simulatingServer") == true || GameEnum.name(weak) != "Target") return;
+        var owner = G.field(skill, "owner");
+        if (G.field(G.field(owner, "player"), "isMe") != true) return;
+        // Server-based steps can send a null name and only the step index.
+        if (stepIndex != null && stepIndex >= 0) {
+            var resolved = G.call("st.skill.BaseSkill", "getPlayStep", skill, [step,stepIndex,variation]);
+            step = G.text(G.field(G.field(resolved, "inf"), "id"));
+        }
+        if (step != (id == FLAMING ? "Attack" : "Damage")) return;
+        var from = G.uid(owner), to = G.text(Type.enumParameters(weak)[0]);
+        if (from == "" || from == "0" || to == "" || to == "0"
+            || (id != FLAMING && G.text(G.field(skill, "weakInstigator")) != from)) return;
+        cues.push({time:now, pair:from + "/" + to, id:id});
+    }
+
+    static inline function magic(hit:DisplayHit):Bool {
+        // The two Priest steps have a Light visual and a Magic damage effect.
+        return !hit.incomingOnly && hit.attack == false && hit.amount > 0 && hit.blocker == ""
+            && (hit.affinity == "Magic" || hit.affinity == "Light");
+    }
+
+    public function resolve(amounts:Array<Amount>, ready:Int, visuals:Map<String, Array<Visual>>):Void {
+        // Wait until the entire short burst can be checked. Do not use a
+        // partial queue merely because a different target is ready.
+        for (cue in cues) if (cue.id == SUN && cue.time <= amounts[ready - 1].time) {
+            var found = -1;
+            for (i in 0...amounts.length) {
+                var a = amounts[i];
+                if (a.time > cue.time + BURST) break;
+                if (a.time < cue.time || a.pair != cue.pair || !magic(a.hit)) continue;
+                if (found >= 0) { found = -2; break; }
+                found = i;
+            }
+            if (found == -1 || found >= ready) continue;
+            // Permanently retire an ambiguous marker even if the first
+            // packet leaves the queue before the second one.
+            cue.id = "";
+            if (found < 0) continue;
+            var hit = amounts[found].hit;
+            if (hit.skillId == "" && G.field(G.field(hit.source, "player"), "isMe") == true) {
+                hit.skillId = SUN;
+                hit.evidence = "Melting Faith";
+            }
+        }
+        for (i in 0...ready) if (amounts[i].buffs != 0) {
+            var a = amounts[i];
+            // The same callback could support either swing. Retire both
+            // snapshots even if the later swing leaves in a different flush.
+            var shared = false;
+            for (j in i + 1...amounts.length) {
+                var b = amounts[j];
+                if (b.time > a.time + 2 * DamageFrames.WINDOW) break;
+                if (b.pair != a.pair || b.buffs == 0) continue;
+                var group = visuals.get(a.pair);
+                if (group != null) for (v in group) if (flag(v.id) != 0 && v.time >= b.time - DamageFrames.WINDOW
+                    && v.time <= a.time + DamageFrames.WINDOW) { shared = true; break; }
+                if (!shared) for (cue in cues) if (cue.pair == a.pair && flag(cue.id) != 0
+                    && cue.time >= b.time - DamageFrames.WINDOW && cue.time <= a.time + DamageFrames.WINDOW) { shared = true; break; }
+                if (shared) { b.buffs = 0; break; }
+            }
+            if (shared) continue;
+            matchSwing(a, amounts, i, visuals.get(a.pair));
+        }
+    }
+
+    // The observed sequence on the December client is the enchant (on hit),
+    // then the two on-damage statuses in application order. Only infer this
+    // specific sequence for a complete, independently witnessed burst.
+    function matchSwing(swing:Amount, amounts:Array<Amount>, index:Int, group:Array<Visual>):Void {
+        var hits:Array<DisplayHit> = [];
+        for (j in index + 1...amounts.length) {
+            var a = amounts[j];
+            if (a.time > swing.time + BURST) break;
+            if (a.pair != swing.pair) continue;
+            if (a.hit.attack == true) return;
+            if (magic(a.hit)) hits.push(a.hit);
+        }
+        if (hits.length < 2 || hits.length > 3) return;
+        var seen = 0, steps = 0;
+        var outside:Array<Amount> = null;
+        if (group != null) for (v in group) {
+            if (v.time + DamageFrames.WINDOW < swing.time + BURST || v.time > swing.time + DamageFrames.WINDOW) continue;
+            var bit = flag(v.id);
+            if (bit == 0) {
+                if (v.attack == true || (v.affinity != "Magic" && v.affinity != "Light" && v.affinity != "")) continue;
+                // Each additional effect needs a separate compatible packet
+                // outside the burst. A confirmed different ID cannot cover it.
+                if (outside == null) outside = [for (a in amounts) if (a.pair == swing.pair && magic(a.hit)
+                    && (a.time < swing.time || a.time > swing.time + BURST)
+                    && Math.abs(a.time - swing.time) <= DamageFrames.WINDOW) a];
+                var slot = -1;
+                for (j in 0...outside.length) {
+                    var a = outside[j];
+                    if (Math.abs(a.time - v.time) > DamageFrames.WINDOW) continue;
+                    if (v.affinity == "Light" && a.hit.affinity != "Light") continue;
+                    if (a.hit.skillId == v.id) { slot = j; break; }
+                    if (a.hit.skillId == "" && slot < 0) slot = j;
+                }
+                if (slot < 0) return;
+                outside.splice(slot, 1);
+                continue;
+            }
+            if ((seen & bit) != 0 || v.attack == true || (v.affinity != "Magic" && v.affinity != ""
+                && !(v.id == PURGING && v.affinity == "Light"))) return;
+            seen |= bit;
+        }
+        for (cue in cues) if (cue.pair == swing.pair && flag(cue.id) != 0 && Math.abs(cue.time - swing.time) <= DamageFrames.WINDOW) {
+            var bit = flag(cue.id);
+            if ((steps & bit) != 0) return;
+            steps |= bit;
+        }
+        seen |= steps;
+        if ((seen & 3) != swing.buffs) {
+            if (seen != 0) incomplete(hits);
+            return;
+        }
+        var ids = [];
+        if ((seen & 4) != 0) ids.push(FLAMING);
+        if ((seen & 1) != 0) ids.push(APPETITE);
+        if ((seen & 2) != 0) ids.push(PURGING);
+        if (hits.length != ids.length) {
+            // A missing enchant callback used to give the first packet the
+            // only available buff label, even when the second was the proc.
+            if (ids.length < hits.length) incomplete(hits);
+            return;
+        }
+        for (i in 0...hits.length) {
+            if (hits[i].skillId != "" && hits[i].skillId != ids[i]) return;
+            if (hits[i].affinity == "Light" && ids[i] != PURGING) return;
+        }
+        for (cue in cues) if (cue.pair == swing.pair && flag(cue.id) != 0
+            && Math.abs(cue.time - swing.time) <= DamageFrames.WINDOW) cue.id = "";
+        for (i in 0...hits.length) if (hits[i].skillId == "") {
+            hits[i].skillId = ids[i];
+            hits[i].evidence = "Ordered attack effects";
+        }
+    }
+
+    static function incomplete(hits:Array<DisplayHit>):Void {
+        for (hit in hits) if (hit.skillId == "") hit.unmatched = "incomplete attack effects";
+    }
+
+    static inline function flag(id:String):Int {
+        return id == APPETITE ? 1 : id == PURGING ? 2 : id == FLAMING ? 4 : 0;
+    }
+
+    public inline function pending():Bool return cues.length != 0;
+    public function expire(oldest:Float, boundary:Bool):Void {
+        if (boundary) { cues.resize(0); return; }
+        var n = 0;
+        while (n < cues.length && cues[n].time + DamageFrames.WINDOW < oldest) n++;
+        if (n > 0) cues.splice(0,n);
+    }
+}

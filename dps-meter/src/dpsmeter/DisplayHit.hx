@@ -11,6 +11,7 @@ class DisplayHit {
     public var skill:Dynamic;
     public var skillId:String;
     public var originId:String = "";
+    public var evidence:String = "";
     public var unmatched:String = "";
     public var overlapExamples:String = "";
     public var amount:Float;

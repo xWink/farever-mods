@@ -3,8 +3,8 @@ package dpsmeter;
 import dpsmeter.GameAccess as G;
 import haxe.ds.ObjectMap;
 
-private typedef Amount = {time:Float, target:Dynamic, pair:String, hit:DisplayHit};
-private typedef Visual = {
+typedef Amount = {time:Float, target:Dynamic, pair:String, hit:DisplayHit, buffs:Int};
+typedef Visual = {
     time:Float, id:String, origin:String, skill:Dynamic, attack:Null<Bool>, affinity:String, ?payout:{claimed:Bool}
 };
 private typedef DamageEffect = {affinity:String, heroic:Null<Bool>, alignment:Dynamic};
@@ -12,7 +12,9 @@ private typedef DamageEffect = {affinity:String, heroic:Null<Bool>, alignment:Dy
 /** Only the display packet supplies damage. Client hit effects identify its skill. */
 class DamageFrames {
     #if farever_perf static final matchSample=new modperf.WorkSample("DPS: nonempty damage flush"); #end
-    static inline var WINDOW = .12;
+    public static inline var WINDOW = .12;
+    public final evidence = new DamageEvidence();
+    final procs = new DamageProcs();
     static inline var OVERLAP = "overlapping skills";
     public static inline var SPARK_MARK = "SparkSurge_Mark";
     public static inline var SPARK_ITEM = "SparkCube";
@@ -34,15 +36,16 @@ class DamageFrames {
     public function clear():Void {
         amounts.resize(0); visuals.clear(); visualCount = 0;
         effects.clear(); baseAttacks.clear(); sparkPayouts.clear();
+        evidence.clear(); procs.clear();
     }
     public function packet(target:Dynamic, hit:DisplayHit, now:Float):Void {
-        amounts.push({time:now, target:target, pair:hit.sourceId + "/" + G.uid(target), hit:hit});
+        amounts.push({time:now, target:target, pair:hit.sourceId + "/" + G.uid(target), hit:hit, buffs:procs.snapshot(hit)});
     }
     public function death(target:Dynamic, now:Float):Void {
         // Keep death ordered with preceding packets without expiring FX for this or any other target.
         if (recordDeath == null) return;
         if (amounts.length == 0) recordDeath(target, now);
-        else amounts.push({time:now, target:target, pair:"", hit:null});
+        else amounts.push({time:now, target:target, pair:"", hit:null, buffs:0});
     }
     function baseAttack(skill:Dynamic, id:String):Null<Bool> {
         var attack = baseAttacks.get(id);
@@ -109,9 +112,15 @@ class DamageFrames {
         if (group.length > 0) visuals.set(pair, group);
     }
 
+    public function statusApplied(status:Dynamic, now:Float):Void procs.applied(status, now);
+
+    public function directStep(skill:Dynamic, step:String, target:Dynamic, now:Float, ?stepIndex:Dynamic, ?variation:String):Void
+        procs.step(skill, step, target, now, stepIndex, variation);
+
     // The cube's mark has exactly one Raw self-hit on Consume. The replicated
     // stop reason can arrive even if the client never plays that hit effect.
     public function statusStopped(status:Dynamic, reason:Dynamic, now:Float):Void {
+        procs.removed(status);
         if (G.text(G.field(status, "kind")) != SPARK_MARK || G.text(reason) != "Consume"
             || G.field(status, "simulatingServer") == true) return;
         var target = G.uid(G.field(status, "owner"));
@@ -122,6 +131,7 @@ class DamageFrames {
             sparkEvidence(status, source + "/" + target, now);
     }
     public function statusRemoved(status:Dynamic):Void {
+        procs.removed(status);
         sparkPayouts.remove(status);
     }
     function sparkEvidence(status:Dynamic, pair:String, now:Float):Void {
@@ -143,7 +153,7 @@ class DamageFrames {
         return 0;
     }
 
-    function match(amount:Amount):Bool {
+    function match(amount:Amount, index:Int):Bool {
         var hit = amount.hit;
         hit.overlapExamples = "";
         // These outcomes bypass playHitDamage and contribute no damage. They
@@ -163,6 +173,9 @@ class DamageFrames {
                 || (hit.skillId != "" && hit.skillId != v.id)
                 || (v.payout != null && (v.payout.claimed || (hit.affinity != "Raw" && hit.skillId != SPARK_MARK)))) continue;
             var rank = affinityRank(v, hit);
+            // An incompatible effect cannot identify this packet and may
+            // be the only evidence for the next packet.
+            if (rank == 0 && hit.skillId == "") continue;
             if (rank > bestRank) {
                 chosen = v; bestRank = rank;
                 firstId = v.id; otherId = "";
@@ -180,6 +193,29 @@ class DamageFrames {
             if (chosen != null && otherId != "") hit.overlapExamples = firstId + ", " + otherId;
             return false;
         }
+        // Prefer the nearest instance unless doing so would strand a
+        // later hit. An older equivalent may be about to leave the window.
+        if (sameId && sameOrigin && group.length > 1 && chosen.payout == null) {
+            var oldest:Visual = null;
+            for (v in group) {
+                if (v.time >= chosen.time || v.time + WINDOW < amount.time || v.id != chosen.id
+                    || v.origin != chosen.origin || v.attack != chosen.attack || v.affinity != chosen.affinity) continue;
+                oldest = v; break;
+            }
+            if (oldest != null) {
+                for (j in index + 1...amounts.length) {
+                    var other = amounts[j];
+                    if (other.time > chosen.time + WINDOW) break;
+                    if (other.pair == amount.pair && other.time > oldest.time + WINDOW
+                        && (other.hit.skillId == "" || other.hit.skillId == oldest.id)
+                        && (other.hit.attack == null || oldest.attack == null || other.hit.attack == oldest.attack)
+                        && affinityRank(oldest, other.hit) > 0) {
+                        chosen = oldest;
+                        break;
+                    }
+                }
+            }
+        }
         // Repeated casts and status ticks may use separate runtime objects for the same skill ID.
         // Preserve the ID even if an instance has been disposed by the time this packet is recorded.
         hit.skillId = sameId ? chosen.id : chosen.origin;
@@ -194,26 +230,66 @@ class DamageFrames {
     }
 
     public function flush(now:Float, boundary:Bool = false):Void {
-        if (amounts.length == 0 && visualCount == 0) return;
+        if (amounts.length == 0 && visualCount == 0 && !evidence.pending() && !procs.pending()) return;
         #if farever_perf var start=amounts.length==0?-1.:haxe.Timer.stamp(), comparisons=0; #end
-        var ready = 0, lastMatch = -1, firstAmbiguous = -1;
-        for (amount in amounts) {
-            if (!boundary && now < amount.time + WINDOW) break;
-            if (amount.hit != null) {
-                #if farever_perf var group=visuals.get(amount.pair); if(group!=null) comparisons+=group.length; #end
-                if (match(amount)) lastMatch = ready;
-                else if (amount.hit.unmatched == OVERLAP && firstAmbiguous < 0) firstAmbiguous = ready;
+        var ready = 0;
+        while (ready < amounts.length && (boundary || now >= amounts[ready].time + WINDOW)) ready++;
+
+        // A second packet that is already queued may be the only one able to
+        // claim an effect. Let its own window finish before deciding the tie.
+        // Bound the delay even during continuous combat. Keep death order.
+        if (ready > 0 && ready < amounts.length && now < amounts[0].time + 2 * WINDOW) {
+            for (i in 0...ready) {
+                var a = amounts[i];
+                if (a.hit == null) continue;
+                var group = visuals.get(a.pair);
+                if (a.buffs == 0 && (group == null || group.length == 0)) continue;
+                for (j in ready...amounts.length) {
+                    var b = amounts[j];
+                    if (b.time > a.time + WINDOW) break;
+                    if (a.pair == b.pair && ((a.buffs != 0 && b.time <= a.time + DamageProcs.BURST)
+                        || (a.hit.attack == b.hit.attack && (b.hit.skillId != "" || (group != null && group.length > 1))))) {
+                        ready = i;
+                        break;
+                    }
+                }
+                if (ready == i) break;
             }
-            ready++;
         }
-        // A later, identified packet can claim one of an earlier hit's competing effects.
-        // Retry that overlap once, then deliver every packet and death in its original order.
+
+        if (evidence.pending() && (ready > 0 || amounts.length == 0 || boundary)) {
+            var hits = [], times = [], targets = [];
+            for (a in amounts) if (a.hit != null) {
+                hits.push(a.hit); times.push(a.time); targets.push(G.uid(a.target));
+            }
+            evidence.resolve(hits, times, targets, now, boundary);
+        }
+        if (ready > 0) {
+            procs.resolve(amounts, ready, visuals);
+            // Reserve effects for confirmed IDs before anonymous amounts.
+            for (i in 0...ready) {
+                var a = amounts[i];
+                if (a.hit != null && a.hit.skillId != "") match(a, i);
+            }
+            // Each successful pass consumes evidence. Retry only unresolved
+            // overlaps, with a cap on work for pathological bursts.
+            for (pass in 0...8) {
+                var changed = false, overlap = false;
+                for (i in 0...ready) {
+                    var a = amounts[i];
+                    if (a.hit == null || a.hit.skillId != "" || (a.hit.unmatched != OVERLAP
+                        && (pass != 0 || a.hit.unmatched != ""))) continue;
+                    #if farever_perf var group=visuals.get(a.pair); if(group!=null) comparisons+=group.length; #end
+                    if (match(a, i)) changed = true;
+                    else if (a.hit.unmatched == OVERLAP) overlap = true;
+                }
+                if (!overlap || !changed) break;
+            }
+        }
         for (i in 0...ready) {
             var amount = amounts[i];
             if (amount.hit == null) recordDeath(amount.target, amount.time);
             else {
-                if (firstAmbiguous >= 0 && i >= firstAmbiguous && i < lastMatch
-                    && amount.hit.unmatched == OVERLAP) match(amount);
                 if (boundary && now < amount.time + WINDOW && amount.hit.unmatched != "" && amount.hit.skillId == "")
                     amount.hit.unmatched += " before the encounter or session boundary";
                 record(amount.target, amount.hit, amount.time);
@@ -221,6 +297,7 @@ class DamageFrames {
         }
         if (ready == amounts.length) amounts.resize(0);
         else if (ready > 0) amounts.splice(0, ready);
+        procs.expire(amounts.length == 0 ? now : amounts[0].time, boundary);
         if (boundary) { visuals.clear(); visualCount = 0; }
         else if (visualCount > 0) {
             var oldest = amounts.length == 0 ? now : amounts[0].time;

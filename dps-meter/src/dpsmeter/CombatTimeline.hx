@@ -7,7 +7,7 @@ typedef TimelineEvent = {
     ?sourceParty:Bool, ?targetParty:Bool, ?amount:Float, ?before:Float, ?after:Float, ?critical:Bool, ?lethal:Bool, ?damageType:String,
     ?outcome:String, ?stacks:Int, ?duration:Float, ?estimated:Bool, ?hits:Int,
     ?cause:String, ?related:Int, ?statusType:String, ?hiddenStatus:Bool, ?useDuration:Float,
-    ?item:String, ?itemName:String, ?unmatchedReason:String, ?affinity:String
+    ?item:String, ?itemName:String, ?unmatchedReason:String, ?affinity:String, ?damageEvidence:String
 };
 typedef TimelineBatch = {
     stream:String, index:Int, first:Float, last:Float,
