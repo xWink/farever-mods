@@ -26,9 +26,9 @@ class DamageProcsTest {
         var enchant:Dynamic = {__type:"st.skill.Skill", owner:me, kind:F, inf:{baseAttack:false}};
         function fx(target:Dynamic, skill:Dynamic, t:Float):Void
             frames.visual(target,{skill:skill,step:{baseSkill:skill,inf:{effects:[{effect:0,affinity:"Magic"}]}}},t);
-        function packet(target:Dynamic, t:Float, value:Float, swing=false, ?id:String):DisplayHit {
+        function packet(target:Dynamic, t:Float, value:Float, swing=false, ?id:String, ?affinity:String):DisplayHit {
             var h = new DisplayHit({source:DisplayFixture.weak(me), amount:value, critical:value==307, skill:id,
-                attack:swing, affinity:swing ? "Physical" : "Magic"},true);
+                attack:swing, affinity:affinity != null ? affinity : swing ? "Physical" : "Magic"},true);
             frames.packet(target,h,t);
             return h;
         }
@@ -133,6 +133,74 @@ class DamageProcsTest {
         first = packet(a,1.001,165); frames.flush(1.002);
         second = packet(a,1.004,165); frames.flush(1.122); frames.flush(1.126);
         check(first.skillId == "" && second.skillId == "", "A split flush cannot reuse an ambiguous marker");
+
+        var beeId = "SummonBee_HoneyBolt", passive = "GM_MassGrab_Passive";
+        function attackFx(id:String, origin:String):Dynamic
+            return {__type:"st.skill.Skill", kind:id, owner:me, origin:{kind:origin}, inf:{baseAttack:true}};
+        var bee = attackFx(beeId,passive);
+        // A bee can be credited to the same hero before, inside or after the weapon burst.
+        for (t in [.95,1.0002,1.06]) {
+            reset(); buffs();
+            var bolt:DisplayHit = null;
+            if (t < 1.) bolt = packet(a,t,188,true,null,"Magic");
+            packet(a,1.,100,true);
+            if (t >= 1. && t < 1.0004) bolt = packet(a,t,188,true,null,"Magic");
+            first = packet(a,1.0004,202); second = packet(a,1.0008,41);
+            if (t > 1.0008) bolt = packet(a,t,188,true,null,"Magic");
+            fx(a,bee,1.01); fx(a,axe,1.02); fx(a,priest,1.03);
+            frames.flush(1.121); frames.flush(1.27);
+            check(first.skillId == A && second.skillId == P && first.evidence == "Ordered attack effects",
+                "A uniquely identified bee cannot block the weapon's effects");
+            check(hits.length == 4 && bolt.skillId == beeId && bolt.originId == passive && bolt.amount == 188,
+                "Normal hit matching still credits the bee exactly once");
+        }
+        for (mode in 0...8) {
+            reset(); buffs();
+            packet(a,.95,188,true,mode == 6 ? "Other" : null,"Magic");
+            if (mode == 4) packet(a,.96,188,true,null,"Magic");
+            packet(a,1.,100,true);
+            first = packet(a,1.0004,202); second = packet(a,1.0008,41);
+            if (mode != 0) fx(mode == 5 ? b : a, mode == 3 ? attackFx(beeId,"Other") : bee, mode == 7 ? 1.08 : 1.01);
+            if (mode == 1) fx(a,bee,1.011);
+            if (mode == 2) fx(a,attackFx("Other","Other"),1.011);
+            fx(a,axe,1.02); fx(a,priest,1.03);
+            frames.flush(1.22);
+            check(first.skillId == "" && second.skillId == "", 'Unconfirmed or conflicting bee evidence $mode');
+        }
+        reset(); buffs(); packet(a,1.,188,true,null,"Magic");
+        first = packet(a,1.0004,202); second = packet(a,1.0008,41);
+        fx(a,bee,1.01); fx(a,axe,1.02); fx(a,priest,1.03); frames.flush(1.24);
+        check(first.skillId == "" && second.skillId == "", "The bee cannot initiate the hero's proc sequence");
+
+        var tear = "GA_Demon_Skill1", leap = "GM_MassGrab_Skill2";
+        function physicalFx(id:String, t:Float):Void
+            frames.visual(a,{skill:status(id,me),affinity:"Physical"},t);
+        var mark = status(tear + "_Status",a);
+        reset();
+        first = packet(a,1.,51,false,null,"Physical");
+        second = packet(a,1.066,668,false,null,"Physical");
+        frames.statusApplied(mark,1.0662);
+        physicalFx(leap,1.07); physicalFx(tear,1.071);
+        frames.flush(1.121); frames.flush(1.2);
+        check(hits.length == 2 && hits[0] == first && first.skillId == leap && second.skillId == tear
+            && second.evidence == "Tear Reality debuff", "The debuff breaks a tie and frees the earlier Brood Leap");
+        for (mode in 0...9) {
+            reset();
+            first = packet(a,1.,439,false,null,"Physical");
+            if (mode == 1) packet(a,1.0001,51,false,null,"Physical");
+            if (mode == 2) frames.statusApplied(mark,1.0001);
+            if (mode != 0) frames.statusApplied(mode == 3 ? status(tear+"_Status",b)
+                : mode == 4 ? status(tear+"_Status",a,ally) : mark, mode == 5 ? 1.006 : 1.0004);
+            physicalFx(leap,1.01);
+            physicalFx(mode == 6 ? "Other" : tear,1.02);
+            if (mode == 7) physicalFx(tear,1.03);
+            if (mode == 8) frames.visual(a,{skill:status(tear,me),affinity:"Magic"},1.03);
+            frames.flush(1.2);
+            check(first.skillId == "" && first.evidence == "", 'Reject ambiguous, late or mismatched Tear clue $mode');
+        }
+        reset(); first = packet(a,1.,439,false,leap,"Physical");
+        frames.statusApplied(mark,1.0004); physicalFx(leap,1.01); physicalFx(tear,1.02); frames.flush(1.2);
+        check(first.skillId == leap && first.evidence == "", "An explicit skill outranks a Tear marker");
         reset(); buffs(); frames.statusApplied(status(M,a),1.); reset();
         first = packet(a,1.001,165); frames.flush(1.2);
         check(first.skillId == "", "A session reset clears status cues");

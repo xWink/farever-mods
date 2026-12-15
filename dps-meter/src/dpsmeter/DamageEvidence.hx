@@ -7,7 +7,7 @@ private typedef DamageValue = {
 };
 
 /**
- * A few scripts store a fixed fraction of a specific DamageResult in dynVal1.
+ * A few scripts store a fixed fraction of a specific DamageResult in replicated values.
  * Match that pre-heal value to a real display packet. Never estimate damage
  * from the eventual heal, create a packet, or spend the same observation twice.
  */
@@ -17,6 +17,7 @@ class DamageEvidence {
     static inline var BURN = "Priest_Talent_BurningRays_Status";
     static inline var SOOTHE = "Priest_Talent_SoothingRays";
     static inline var VERDICT = "Priest_RadiantVerdict";
+    static inline var RAY = "Mage_RayOfSpark";
     static inline var COMBO = "GA_Demon_Combo";
     static inline var APPETITE = "GA_Demon_Combo_Status";
 
@@ -43,10 +44,12 @@ class DamageEvidence {
     }
 
     public function changed(skill:Dynamic, index:Int, previous:Float, value:Float, now:Float):Void {
-        if (index != 1 || previous == value || value <= 0 || !Math.isFinite(previous) || !Math.isFinite(value)
+        if (index < 1 || index > 3 || previous == value || value <= 0 || !Math.isFinite(previous) || !Math.isFinite(value)
             || !Math.isFinite(now) || skill == null) return;
         var kind = G.text(G.field(skill, "kind"));
-        if (kind != SOOTHE && kind != BURN && kind != VERDICT && kind != COMBO) return;
+        if (kind == RAY) {
+            if (index != 2 && index != 3) return;
+        } else if (index != 1 || (kind != SOOTHE && kind != BURN && kind != VERDICT && kind != COMBO)) return;
         if (G.field(skill, "simulatingServer") == true || G.field(skill, "removed") == true) return;
         var source = "", ratio:Float;
         if (kind == BURN) {
@@ -59,12 +62,18 @@ class DamageEvidence {
             if (kind == COMBO && G.integer(G.field(skill, "internalRank")) < 3) return;
             if (kind == VERDICT && G.array(G.field(skill, "masteries")).indexOf("Priest_RadiantVerdict_M3") < 0) return;
             var vars = G.field(G.field(skill, "inf"), "vars");
-            ratio = G.number(G.field(vars, kind == COMBO ? "heal" : "damage"));
+            if (kind == RAY) {
+                // The channel tick writes the self-heal to slot 2 (M3) or
+                // the secondary area's damage to slot 3 (M2).
+                var mastery = index == 2 ? "Mage_RayOfSpark_M3" : "Mage_RayOfSpark_M2";
+                if (G.array(G.field(skill, "masteries")).indexOf(mastery) < 0) return;
+                ratio = G.number(G.field(vars, index == 2 ? "var2" : "var3"));
+            } else ratio = G.number(G.field(vars, kind == COMBO ? "heal" : "damage"));
         }
         if (ratio <= 0 || !Math.isFinite(value / ratio)) return;
         values.push({time:now, amount:value / ratio, source:source, status:kind == BURN ? skill : null,
-            id:kind == COMBO ? APPETITE : kind == VERDICT ? VERDICT : SUN,
-            label:kind == BURN ? "Burning Rays" : kind == SOOTHE ? "Soothing Rays"
+            id:kind == COMBO ? APPETITE : kind == VERDICT || kind == RAY ? kind : SUN,
+            label:kind == RAY ? "Spark Beam mastery" : kind == BURN ? "Burning Rays" : kind == SOOTHE ? "Soothing Rays"
                 : kind == COMBO ? "Burning Appetite" : "Radiant Verdict"});
     }
 
@@ -93,7 +102,7 @@ class DamageEvidence {
                 if (times[i] > v.time + WINDOW || v.time > times[i] + WINDOW || h.incomingOnly
                     || h.attack != false || h.blocker != "" || h.sourceId != source || targets[i] == "" || targets[i] == "0"
                     || h.amount <= 0 || !Math.isFinite(h.amount)
-                    || (h.affinity != "Magic" && (v.id == APPETITE || h.affinity != "Light"))
+                    || (h.affinity != "Magic" && (v.id == APPETITE || v.id == RAY || h.affinity != "Light"))
                     || (v.status != null && (!h.critical || targets[i] != target))) continue;
                 // Both packet amount and dynVal1 independently round to 32-bit floats.
                 if (Math.abs(h.amount - v.amount) > v.amount * 1.5e-7) continue;

@@ -12,6 +12,8 @@ class DisplayHit {
     public var skillId:String;
     public var originId:String = "";
     public var evidence:String = "";
+    public var bombStack = false;
+    public var bombBurst = false;
     public var unmatched:String = "";
     public var overlapExamples:String = "";
     public var amount:Float;

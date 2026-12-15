@@ -70,6 +70,7 @@ class GameAccess {
             : field(call("st.skill.BaseSkill", "getSourceSkill", object), "originItem");
         case "st.skill.BaseSkill.isBlock": field(object, "isBlock") == true;
         case "st.skill.Skill.shouldHighlight": field(object, "highlight") == true;
+        case "st.skill.Status.getMaxStacks": field(object, "maxStacks") ?? 10;
         case "st.skill.Status.isInfinite": field(object, "infinite") == true;
         case "st.skill.Status.isPeriodic": field(object, "periodic") == true;
         case "st.skill.SkillArea.get_stepKind": field(object, "stepKind");

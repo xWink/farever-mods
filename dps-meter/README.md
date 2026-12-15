@@ -16,6 +16,10 @@ Reports reflect events observed by your client, so totals can differ between pla
 
 On the December client, a damage message identifies the attacker and the exact amount but can omit the skill. The meter matches hit effects within 120 ms. When several effects overlap, it also checks targeted skill steps, active buffs and values from specific talents. For example, a swing can trigger both Burning Appetite and Purging Strikes. The meter uses their observed order only when it sees the corresponding effects and the expected number of hits on that target. Detailed reports show the evidence for these matches. Unresolved hits still count toward total damage and appear as **Unknown damage**.
 
+For overlapping Mage hits, the meter checks which enemy received the Pyroclasm debuff or the slow from Power of the Tides. It also distinguishes hits that build Flame Bomb stacks from the explosion. A detonation can resolve a tie only when the meter also sees a matching effect on that enemy. The meter checks Spark Beam mastery values against individual hits and leaves ambiguous matches unresolved.
+
+Confirmed bee attacks still count as summon damage and no longer compete with weapon swings for on-hit effects. Tear Reality can use its target debuff to distinguish its damage from a simultaneous Brood Leap tick.
+
 ## Fareverly
 
 Compare your clears on the [Farever leaderboards](https://fareverly.com/leaderboards), explore saved fights in the [combat-log analyzer](https://fareverly.com/analyze), and follow the [Getting Started guide](https://fareverly.com/getting-started) to connect your game.

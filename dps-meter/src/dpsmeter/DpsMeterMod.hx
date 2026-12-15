@@ -207,7 +207,7 @@ class DpsMeterMod {
     }
     @:hlx.postfix(st.skill.BaseSkill.onDynValChange)
     static function damageValue(instance:Dynamic, index:Int, previous:Float, value:Float, result:Void):Void {
-        if (collector != null && config.enabled && index == 1 && previous != value && value > 0)
+        if (collector != null && config.enabled && index >= 1 && index <= 3 && previous != value && value > 0)
             try collector.frames.evidence.changed(instance, index, previous, value, haxe.Timer.stamp())
             catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Damage value: " + Std.string(error)); }
     }
@@ -277,6 +277,9 @@ class DpsMeterMod {
     }
     @:hlx.postfix(st.skill.Status.set_stacks)
     static function recordStatusStacks(instance:Dynamic, value:Int, result:Int):Int {
+        if (collector != null && config.enabled && (result == 10 || result == 15))
+            try collector.frames.statusStacked(instance, haxe.Timer.stamp())
+            catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Staff stack: " + Std.string(error)); }
         if (timeline != null) try timeline.statusChanged(instance, "status_stacks") catch (error:Dynamic) timeline.report(error);
         return result;
     }
