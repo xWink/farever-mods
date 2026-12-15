@@ -14,6 +14,10 @@ class DisplayHit {
     public var evidence:String = "";
     public var bombStack = false;
     public var bombBurst = false;
+    public var directCrit = false;
+    public var weaponHit = false;
+    public var frostStack = false;
+    public var priorCrit = false;
     public var unmatched:String = "";
     public var overlapExamples:String = "";
     public var amount:Float;

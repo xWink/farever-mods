@@ -26,9 +26,9 @@ class DamageProjectile {
         cursor = 0;
     }
 
-    static function definition(value:Dynamic):Dynamic {
+    static function nativeObject(value:Dynamic):Dynamic {
         #if hl
-        // SkillStep.inf is a virtual view over the data array's entry.
+        // SkillStep.inf and NetworkHost.rpcObject can be virtual views.
         if (value != null && hl.Type.getDynamic(value).kind == HVirtual) return hl.Api.getVirtualValue(value);
         #end
         return value;
@@ -73,18 +73,35 @@ class DamageProjectile {
                 if (child != "") continue;
                 affinity = damage(effects);
             }
-            if (affinity != "") result[i] = {definition:definition(step), affinity:affinity};
+            if (affinity != "") result[i] = {definition:nativeObject(step), affinity:affinity};
         }
         return result;
     }
 
-    /** Prefix of ent.Projectile.rpcOnHit__impl. Skip local predictions,
+    // Projectile.onHit may already have played a local impact. In that case
+    // rpcOnHit__impl skips playback, but a network confirmation is still useful.
+    // NetworkClient.processMessage sets rpcObject around the receiver dispatch.
+    // Only ordinal 1 can be identified from lastHitMap without confusing an
+    // earlier bounce on this same target for the current hit.
+    static function confirmedFirst(projectile:Dynamic, host:Dynamic, target:Dynamic, to:String):Bool {
+        if (nativeObject(G.field(host, "rpcObject")) != projectile || G.field(projectile, "lastHitMap") == null) return false;
+        var victim = DisplayHit.resolve(target);
+        if (victim == null || G.uid(victim) != to) return false;
+        var last:Null<Float> = G.call("ent.Projectile", "getLastHit", projectile, [victim]);
+        if (last == null || last < 0 || !Math.isFinite(last)) return false;
+        var clock:Null<Float> = G.field(G.call("st.State", "get_time", projectile), "serverNow");
+        return clock != null && Math.isFinite(clock) && clock >= last && clock - last <= DamageFrames.WINDOW;
+    }
+
+    /** Prefix of ent.Projectile.rpcOnHit__impl. Skip unconfirmed predictions,
         duplicate notifications and count jumps with intervening victims. */
     public function observe(projectile:Dynamic, count:Int, target:Dynamic, now:Float,
         note:(Dynamic, String, String, String, Float)->Void):Void {
-        if (count < 1 || target == null || !Math.isFinite(now) || G.field(projectile, "hitCount") != count - 1
+        var host = G.field(projectile, "__host"), local = G.field(projectile, "hitCount");
+        var predicted = count == 1 && local == 1;
+        if (count < 1 || target == null || !Math.isFinite(now) || (!predicted && local != count - 1)
             || G.field(projectile, "removed") == true || G.field(projectile, "simulatingServer") == true
-            || G.field(projectile, "simulatingAuth") == true || G.field(G.field(projectile, "__host"), "isAuth") != false) return;
+            || G.field(projectile, "simulatingAuth") == true || G.field(host, "isAuth") != false) return;
         var skill = G.field(projectile, "baseSkill"), inf = G.field(skill, "inf");
         if (inf == null || G.field(skill, "removed") == true || G.field(skill, "simulatingServer") == true) return;
         var source = G.field(skill, "owner");
@@ -105,7 +122,8 @@ class DamageProjectile {
         if (routes == null) { routes = inspect(defs); paths.set(defs, routes); }
         if (index >= routes.length) return;
         var route = routes[index];
-        if (route == null || route.definition == null || route.definition != definition(G.field(step, "inf"))) return;
+        if (route == null || route.definition == null || route.definition != nativeObject(G.field(step, "inf"))) return;
+        if (predicted && !confirmedFirst(projectile, host, target, to)) return;
         if (previous == null) {
             if (recent.length == LIMIT) seen.remove(recent[cursor]);
             recent[cursor] = uid;

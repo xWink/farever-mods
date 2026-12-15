@@ -53,6 +53,8 @@ class GameAccess {
         case "ent.Unit.getName": field(object, "name");
         case "ent.Foe.isUnderMyControl": field(field(field(object, "summonOwner"), "player"), "isMe") == true;
         case "ent.GameObject.resolveProxy": field(object, "proxy") == null ? object : field(object, "proxy");
+        case "ent.Projectile.getLastHit": object.lastHitMap.exists(args[0]) ? object.lastHitMap.get(args[0]) : -1.;
+        case "st.State.get_time": field(object, "time");
         case "st.skill.ScriptHitData.get_source":
             var instigator = field(object.skill, "instigator");
             if (instigator == null && field(object.skill, "__type") != "st.skill.Status") instigator = field(object.skill, "owner");
@@ -106,6 +108,9 @@ class GameAccess {
     public static function staticCall(type:String, name:String, args:Array<Dynamic>):Dynamic return switch (type + "." + name) {
         case "hxbit._Weak.Weak_Impl_.resolve": globals["weak:" + Std.string(args[0])];
         case "HSkill.isMagic": args[0] == "Fire";
+        case "HSkill.isDoT":
+            var types = array(field(field(field(args[0],"props"),"status"),"types"));
+            types.filter(t -> ["Bleed","Hemorage","Burn","Poison"].indexOf(t.type) >= 0).length != 0;
         case "HSkill.isBaseAttack": field(args[0], "baseAttack");
         case "HSkill.isPhysical": args[0] == "Slash";
         case "GameApp.get": globals["GameApp"];

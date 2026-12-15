@@ -21,22 +21,38 @@ class DamageProcs {
     static inline var FLAMING = "Enchant_FlamingWeapon";
     static inline var SUN = "Priest_Talent_Sunlight_Status";
     static inline var MELTING = "Priest_Talent_MeltingFaith_Status";
+    static inline var ACCORD = "DS_Bladeleaf_Skill2_Status";
+    static inline var DECREE = "DS_Bladeleaf_Passive";
+    static inline var READY = "DS_Bladeleaf_Passive_Status";
+    static inline var CRIMSON = "Infusion_Crimson_Support";
+    static inline var WRATH = "Infusion_Crimson_Support_Wrath";
+    static inline var HAS_ACCORD = 8;
+    static inline var HAS_WRATH = 16;
+    static inline var NEED_DECREE = 32;
+    static inline var BLOCK_DECREE = 64;
+    static inline var FOLLOWUP = .070;
     public static inline var BURST = .005;
     var appetite:Dynamic;
     var purging:Dynamic;
     var appetiteFirst = false;
+    var accord:Dynamic;
+    var wrath:Dynamic;
+    var decreeReady:Dynamic;
     var cues:Array<Trigger> = [];
 
     public function new() {}
+    public static inline function needsCompleteFlush(mask:Int):Bool
+        return mask > 0 && (mask & (HAS_ACCORD | HAS_WRATH)) != 0;
 
     public function clear():Void {
         appetite = purging = null;
+        accord = wrath = decreeReady = null;
         appetiteFirst = false;
         cues.resize(0);
     }
 
     public function applied(status:Dynamic, id:String, now:Float):Void {
-        if (id != APPETITE && id != PURGING && id != MELTING) return;
+        if (id != APPETITE && id != PURGING && id != MELTING && id != ACCORD && id != WRATH && id != READY) return;
         var owner = G.field(status, "owner");
         var source = G.text(G.field(status, "weakInstigator")), target = G.uid(owner);
         if (source == "" || source == "0" || target == "" || target == "0") return;
@@ -50,6 +66,11 @@ class DamageProcs {
             } else if (id == PURGING && purging != status) {
                 purging = status;
                 appetiteFirst = appetite != null;
+            } else if (id != APPETITE && id != PURGING && G.field(status, "simulatingServer") != true
+                && G.field(status, "removed") != true) {
+                if (id == ACCORD) accord = status;
+                if (id == WRATH) wrath = status;
+                if (id == READY) decreeReady = status;
             }
         }
     }
@@ -57,12 +78,26 @@ class DamageProcs {
     public function removed(status:Dynamic):Void {
         if (status == appetite) appetite = null;
         if (status == purging) purging = null;
+        if (status == accord) accord = null;
+        if (status == wrath) wrath = null;
+        if (status == decreeReady) decreeReady = null;
     }
 
     // Save the buff state before the combo grants or refreshes its own buffs.
     public function snapshot(hit:DisplayHit):Int {
         if (hit.attack != true || hit.incomingOnly || hit.amount <= 0 || hit.blocker != ""
-            || (appetite == null && purging == null) || G.field(G.field(hit.source, "player"), "isMe") != true) return 0;
+            || (appetite == null && purging == null && accord == null && wrath == null)
+            || G.field(G.field(hit.source, "player"), "isMe") != true) return 0;
+        if (accord != null || wrath != null) {
+            // A prior crit can make an unrelated Queen's Decree arrive with this swing.
+            if (appetite != null || purging != null || hit.priorCrit || !Math.isFinite(hit.amount)
+                || (hit.affinity != "Physical" && hit.affinity != "Magic")
+                || (accord != null && G.field(accord, "owner") != hit.source)
+                || (wrath != null && G.field(wrath, "owner") != hit.source)) return 0;
+            var mask = (accord != null ? HAS_ACCORD : 0) | (wrath != null ? HAS_WRATH : 0);
+            if (hit.critical && decreeReady == null) return mask | NEED_DECREE;
+            return accord != null && wrath != null ? mask | (decreeReady != null ? BLOCK_DECREE : 0) : 0;
+        }
         if (appetite != null && purging != null && !appetiteFirst) return 0;
         return (appetite != null ? 1 : 0) | (purging != null ? 2 : 0);
     }
@@ -148,6 +183,10 @@ class DamageProcs {
         }
         for (i in 0...ready) if (amounts[i].buffs > 0) {
             var a = amounts[i];
+            if ((a.buffs & (HAS_ACCORD | HAS_WRATH)) != 0) {
+                matchBladeleaf(a, amounts, i, ready, visuals.get(a.pair));
+                continue;
+            }
             // The same callback could support either swing. Retire both
             // snapshots even if the later swing leaves in a different flush.
             var veto = false;
@@ -171,6 +210,76 @@ class DamageProcs {
             }
             if (veto) continue;
             matchSwing(a, amounts, i, visuals.get(a.pair));
+        }
+    }
+
+    // The December client's observed order on a single victim is the
+    // critical-strike passive, Wrath's attack step, then the Accord status.
+    // Only use it for a complete set with independent target FX for every hit.
+    static function matchBladeleaf(swing:Amount, amounts:Array<Amount>, index:Int, ready:Int, group:Array<Visual>):Void {
+        if (group == null || group.length < 2 || swing.hit.unmatched != "" || !Math.isFinite(swing.time)) return;
+        var ids = [];
+        if ((swing.buffs & NEED_DECREE) != 0) ids.push(DECREE);
+        if ((swing.buffs & HAS_WRATH) != 0) ids.push(CRIMSON);
+        if ((swing.buffs & HAS_ACCORD) != 0) ids.push(ACCORD);
+        var hits:Array<DisplayHit> = [];
+        var followups = 0, triggers = 0, last = BURST;
+        for (i in 0...amounts.length) {
+            var a = amounts[i], dt = a.time - swing.time;
+            if (dt > 2 * DamageFrames.WINDOW) break;
+            if (i == index || a.pair != swing.pair || dt < -2 * DamageFrames.WINDOW) continue;
+            var h = a.hit;
+            if (h.attack != false) return; // shared swing or summon
+            if (dt < -DamageFrames.WINDOW || dt > DamageFrames.WINDOW + BURST) continue;
+            // A non-critical bleed or bomblet cannot be one of these
+            // Magic hits or trigger the passive on this target.
+            if (!h.critical && (h.affinity == "Physical" || h.affinity == "Raw")) continue;
+            if (i < index || h.affinity != "Magic" || !magic(h) || !Math.isFinite(h.amount)
+                || h.source != swing.hit.source || h.unmatched != "" || h.bombBurst || h.weaponHit || a.debuff != null) return;
+            if (dt <= BURST) {
+                if (i >= ready || hits.length >= ids.length) return;
+                var id = ids[hits.length];
+                if (h.skillId != "" && h.skillId != id) return;
+                if (id != DECREE && h.critical) triggers++;
+                hits.push(h);
+            } else {
+                // A critical Wrath/Accord may itself trigger a later Decree.
+                // Require distinct packets AND effects. Never name the later packets here.
+                if (dt > FOLLOWUP || (swing.buffs & BLOCK_DECREE) != 0 || (h.skillId != "" && h.skillId != DECREE)
+                    || ++followups > triggers) return;
+                last = dt;
+            }
+        }
+        if (hits.length != ids.length || ((followups != 0 || (swing.buffs & NEED_DECREE) != 0) && followups != triggers)) return;
+        var witnessed = 0, decrees = 0, attack = false;
+        for (v in group) {
+            var dt = v.time - swing.time;
+            if (dt < -DamageFrames.WINDOW || dt > DamageFrames.WINDOW + BURST) continue;
+            if (v.attack == false && (v.affinity == "Physical" || v.affinity == "Raw")) continue;
+            if (v.contested == true || v.attack == null || !Math.isFinite(dt)
+                || G.field(v.skill, "owner") != swing.hit.source || G.field(v.skill, "kind") != v.id
+                || G.field(v.skill, "simulatingServer") == true) return;
+            if (v.attack == true) {
+                if (attack || Math.abs(dt) > DamageFrames.WINDOW || v.affinity != swing.hit.affinity
+                    || (swing.hit.skillId != "" && swing.hit.skillId != v.id)) return;
+                attack = true;
+                continue;
+            }
+            if (v.affinity != "Magic" || dt < BURST - DamageFrames.WINDOW || dt > DamageFrames.WINDOW) return;
+            if (v.id == DECREE) {
+                if (dt < last - DamageFrames.WINDOW || G.integer(G.field(v.skill, "internalRank")) < 3
+                    || ++decrees > 1 + followups) return;
+            } else if (v.id == CRIMSON && v.stepId == "WrathDmg" && (witnessed & HAS_WRATH) == 0) {
+                witnessed |= HAS_WRATH;
+            } else if (v.id == ACCORD && (witnessed & HAS_ACCORD) == 0) {
+                witnessed |= HAS_ACCORD;
+            } else return;
+        }
+        if (!attack || decrees != followups + ((swing.buffs & NEED_DECREE) != 0 ? 1 : 0)) return;
+        if ((witnessed & (HAS_ACCORD | HAS_WRATH)) != (swing.buffs & (HAS_ACCORD | HAS_WRATH))) return;
+        for (i in 0...hits.length) if (hits[i].skillId == "") {
+            hits[i].skillId = ids[i];
+            hits[i].evidence = "Ordered attack effects";
         }
     }
 

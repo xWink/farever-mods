@@ -8,7 +8,7 @@ import haxe.ds.ObjectMap;
 
 private typedef TargetCue = {
     time:Float, pair:String, id:String, origin:String, attack:Bool, affinity:String,
-    evidence:String, strict:Bool, spent:Bool
+    evidence:String, strict:Bool, spent:Bool, weapon:Bool, dot:Bool, needsCrit:Bool
 };
 
 /**
@@ -19,13 +19,21 @@ private typedef TargetCue = {
 class DamageTargets {
     static inline var WINDOW = DamageFrames.WINDOW;
     static inline var BURST = DamageProcs.BURST;
+    static inline var PROJECTILE = "Projectile impact";
+    static inline var LIMIT = 6;
     final cues:Array<TargetCue> = [];
+    final volley:Array<TargetCue> = [];
+    final packets:Array<Amount> = [];
+    var projectileCount = 0;
     final affinities = new ObjectMap<Dynamic, String>();
 
     public function new() {}
     public inline function pending():Bool return cues.length != 0;
     public function clear():Void {
         cues.resize(0);
+        volley.resize(0);
+        packets.resize(0);
+        projectileCount = 0;
         affinities.clear();
     }
 
@@ -80,20 +88,100 @@ class DamageTargets {
     }
 
     public function projectile(skill:Dynamic, source:String, target:String, affinity:String, now:Float):Void
-        note(skill, source, target, affinity, now, "Projectile impact", true);
+        note(skill, source, target, affinity, now, PROJECTILE, true);
 
     function note(skill:Dynamic, source:String, target:String, affinity:String, now:Float, evidence:String, strict:Bool):Void {
-        if (source == "" || source == "0" || target == "" || target == "0" || source == target || affinity == "") return;
-        var id = G.text(G.field(skill, "kind"));
-        if (id == "" || id == DamageFrames.SPARK_MARK || id != G.field(G.field(skill, "inf"), "id")) return;
-        var attack:Null<Bool> = G.staticCall("HSkill", "isBaseAttack", [G.field(skill, "inf")]);
+        if (source == "" || source == "0" || target == "" || target == "0" || source == target
+            || affinity == null || affinity == "" || !Math.isFinite(now)) return;
+        var id = G.text(G.field(skill, "kind")), inf = G.field(skill, "inf");
+        if (id == "" || id == DamageFrames.SPARK_MARK || id != G.field(inf, "id")) return;
+        var attack:Null<Bool> = G.staticCall("HSkill", "isBaseAttack", [inf]);
         if (attack == null) return;
         var origin = NativeCasts.id(NativeCasts.origin(skill));
+        var type = G.field(inf, "type"), dot = G.field(inf, "nature") == 4;
+        if (dot) {
+            // Unknown status metadata cannot override a positive direct-hit marker.
+            try dot = G.staticCall("HSkill", "isDoT", [inf]) != false catch (_:Dynamic) {}
+        }
         cues.push({time:now, pair:source + "/" + target, id:id, origin:origin == "" ? id : origin,
+            weapon:type == 7 || type == 8, dot:dot,
+            needsCrit:id == DamageCollisions.DECREE && G.integer(G.field(skill, "internalRank")) >= 3,
             attack:attack, affinity:affinity, evidence:evidence, strict:strict, spent:false});
+        if (evidence == PROJECTILE) projectileCount++;
     }
 
-    public function resolve(amounts:Array<Amount>, ready:Int, visuals:Map<String, Array<Visual>>):Void {
+    static inline function allowed(c:TargetCue, h:DisplayHit):Bool {
+        return (!c.dot || !(h.directCrit || h.bombStack)) && (!c.needsCrit || h.priorCrit)
+            && (!(h.weaponHit || h.frostStack) || (c.weapon && (!h.frostStack || c.id != "Staff_Magefrost_Skill1")));
+    }
+
+    static inline function sameProjectile(a:TargetCue, b:TargetCue):Bool {
+        return b.evidence == PROJECTILE && b.attack == a.attack && b.id == a.id
+            && b.affinity == a.affinity && b.origin == a.origin && b.weapon == a.weapon
+            && b.dot == a.dot && b.needsCrit == a.needsCrit;
+    }
+
+    /** Only request the ordinary bounded lookahead when several matching
+        confirmations are present. Never wait for an unobserved projectile. */
+    public function projectileGroup(pair:String, t:Float):Bool {
+        if (projectileCount < 2) return false;
+        var first:TargetCue = null;
+        for (c in cues) {
+            if (c.time > t + 2 * WINDOW) break;
+            if (c.time < t - WINDOW || c.pair != pair || c.spent || c.evidence != PROJECTILE) continue;
+            if (first == null) first = c;
+            else if (sameProjectile(first, c)) return true;
+        }
+        return false;
+    }
+
+    // DamageProjectile has already deduplicated by projectile UID and hit
+    // ordinal. A volley can recover missing visuals only as a closed set.
+    // Every possible assignment must have the same skill and origin.
+    function resolveVolley(first:TargetCue, amounts:Array<Amount>, ready:Int, group:Array<Visual>):Void {
+        // A locally predicted FX, even for this exact skill, can belong to
+        // the next unobserved packet. Leave all visual matching to the
+        // ordinary resolver whenever it could consume one of these slots.
+        if (group != null) for (v in group) if (v.attack == null || v.attack == first.attack) return;
+        var start = first.time, end = start;
+        for (c in cues) {
+            if (c.time > end + WINDOW + BURST) break;
+            if (c.pair != first.pair || c.attack != first.attack || c.time < start - WINDOW - BURST) continue;
+            if (c.spent || c.time < end || !sameProjectile(first, c) || volley.length == LIMIT) return;
+            volley.push(c);
+            end = c.time;
+        }
+        if (volley.length < 2 || volley[0] != first) return;
+        for (i in 0...amounts.length) {
+            var a = amounts[i];
+            if (a.time > end + WINDOW + BURST) break;
+            if (a.pair != first.pair || a.time < start - WINDOW - BURST) continue;
+            var h = a.hit;
+            if (h.attack != null && h.attack != first.attack) continue;
+            if (i >= ready || packets.length >= volley.length || h.attack == null || h.affinity != first.affinity
+                || h.incomingOnly || h.skillId != "" || h.unmatched != "" || h.blocker != "" || h.bombBurst
+                || a.debuff != null || !Math.isFinite(a.time) || h.amount <= 0 || !Math.isFinite(h.amount)
+                || !allowed(first, h)) return;
+            if (packets.length == 0) {
+                if (G.field(G.field(h.source, "player"), "isMe") != true || G.uid(h.source) != h.sourceId
+                    || first.pair != h.sourceId + "/" + G.uid(a.target)) return;
+            } else if (h.source != packets[0].hit.source || a.target != packets[0].target) return;
+            // In two time-sorted sets, a complete pairing within a fixed
+            // tolerance exists iff all corresponding timestamps fit. No
+            // packet gets an instance or a label based on its position.
+            if (Math.abs(a.time - volley[packets.length].time) > BURST) return;
+            packets.push(a);
+        }
+        if (packets.length != volley.length) return;
+        for (c in volley) c.spent = true;
+        for (a in packets) {
+            a.hit.skillId = first.id;
+            a.hit.originId = first.origin;
+            a.hit.evidence = "Projectile volley";
+        }
+    }
+
+    public function resolve(amounts:Array<Amount>, ready:Int, visuals:Map<String, Array<Visual>>, allowVolley:Bool = true):Void {
         for (cue in cues) {
             if (cue.spent || cue.time > amounts[ready - 1].time + WINDOW) continue;
             var match = -1, candidates = 0, total = 0;
@@ -117,6 +205,11 @@ class DamageTargets {
             // Never pick the nearest of two plausible damage messages. Count
             // the entire window, including younger packets in a later flush.
             if (match == -2 || candidates > 1) {
+                if (allowVolley && cue.evidence == PROJECTILE && ready >= 2 && projectileCount >= 2) {
+                    resolveVolley(cue, amounts, ready, visuals.get(cue.pair));
+                    volley.resize(0);
+                    packets.resize(0);
+                }
                 cue.spent = true;
                 continue;
             }
@@ -124,7 +217,7 @@ class DamageTargets {
             cue.spent = true;
             var a = amounts[match], h = a.hit;
             if (h.skillId != "" || h.unmatched != "" || a.debuff != null || h.bombBurst || h.attack != cue.attack
-                || h.affinity != cue.affinity || h.amount <= 0 || !Math.isFinite(h.amount) || h.blocker != ""
+                || h.affinity != cue.affinity || h.amount <= 0 || !Math.isFinite(h.amount) || h.blocker != "" || !allowed(cue, h)
                 || G.field(G.field(h.source, "player"), "isMe") != true || G.uid(h.source) != h.sourceId) continue;
             // Include spent and younger cues. A split flush cannot turn two
             // observations of a single callback into two assignments.
@@ -161,9 +254,12 @@ class DamageTargets {
     }
 
     public function expire(oldest:Float, boundary:Bool):Void {
-        if (boundary) { cues.resize(0); return; }
+        if (boundary) { cues.resize(0); projectileCount = 0; return; }
         var n = 0;
-        while (n < cues.length && cues[n].time + BURST < oldest) n++;
+        while (n < cues.length && cues[n].time + BURST < oldest) {
+            if (cues[n].evidence == PROJECTILE) projectileCount--;
+            n++;
+        }
         if (n > 0) cues.splice(0, n);
     }
 }

@@ -1,4 +1,7 @@
 import dpsmeter.DamageProjectile;
+import dpsmeter.DamageFrames;
+import dpsmeter.DisplayHit;
+import dpsmeter.GameAccess;
 
 class DamageProjectileTest {
     static var checks = 0;
@@ -102,6 +105,61 @@ class DamageProjectileTest {
             probe.observe(p,count,victim,1.,note);
             check(notes.length == 0, 'Reject unconfirmed or ambiguous projectile $mode');
         }
+        var victim = {__uid:target};
+        for (mode in 0...15) {
+            probe.clear();
+            notes.resize(0);
+            p = projectile([launch(),impact()]);
+            p.hitCount = 1;
+            p.__host.rpcObject = p;
+            p.time = {serverNow:40.};
+            var hits = new haxe.ds.ObjectMap<Dynamic, Float>();
+            hits.set(victim,39.97);
+            p.lastHitMap = hits;
+            GameAccess.globals["weak:" + target] = victim;
+            var ordinal = 1;
+            switch mode {
+                case 0: // The first impact was predicted on the confirmed target.
+                case 1: p.__host.rpcObject = null;
+                case 2: p.__host.rpcObject = {__uid:p.__uid};
+                case 3: hits.remove(victim);
+                case 4: GameAccess.globals["weak:" + target] = {__uid:target};
+                case 5: GameAccess.globals.remove("weak:" + target);
+                case 6: hits.set(victim,39.85);
+                case 7: hits.set(victim,40.01);
+                case 8: hits.set(victim,Math.NaN);
+                case 9: p.time = null;
+                case 10: p.time.serverNow = Math.NaN;
+                case 11: p.hitCount = ordinal = 2;
+                case 12: p.hitCount = 2;
+                case 13: p.lastHitMap = null;
+                case 14: p.baseSkill.owner = ally;
+            }
+            probe.observe(p,ordinal,target,5.,note);
+            probe.observe(p,ordinal,target,5.001,note);
+            if (mode == 0) {
+                check(notes.length == 1 && notes[0].to == target && notes[0].time == 5.
+                    && notes[0].skill == p.baseSkill, "One inbound confirmation corroborates a predicted first impact once");
+                var recorded:Array<DisplayHit> = [];
+                var frames = new DamageFrames((_, hit, _) -> recorded.push(hit));
+                p.baseSkill.inf.baseAttack = false;
+                for (count in [1,2]) {
+                    frames.clear();
+                    recorded.resize(0);
+                    frames.projectileHit(p,1,target,5.);
+                    frames.projectileHit(p,1,target,5.001);
+                    for (i in 0...count) frames.packet(victim,new DisplayHit({source:me.__uid,
+                        amount:19.,attack:false,affinity:"Magic"},true,me),5.0001+i*.03);
+                    frames.flush(5.2);
+                    check(recorded.length == count, "Confirmation cannot create additional damage");
+                    if (count == 1) check(recorded[0].skillId == "Bolt" && recorded[0].evidence == "Projectile impact",
+                        "A confirmed prediction can identify one isolated display packet");
+                    else check(recorded[0].skillId == "" && recorded[1].skillId == "",
+                        "A confirmed prediction still cannot choose between compatible packets");
+                }
+            } else check(notes.length == 0, 'Reject unverified predicted impact $mode');
+        }
+        GameAccess.globals.remove("weak:" + target);
         Sys.println('Projectile damage: $checks checks passed');
     }
 }
