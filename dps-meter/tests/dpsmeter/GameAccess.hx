@@ -50,6 +50,10 @@ class GameAccess {
         case "ent.Unit.isAtDeathDoor": throw "!isServer";
         case "ent.Unit.get_health": field(object, "health");
         case "ent.Unit.get_maxHealth": field(object, "maxHealth");
+        case "ent.GameObject.getSkill":
+            var found:Dynamic = null;
+            for (s in array(field(object, "skills"))) if (field(s, "kind") == args[0]) found = s;
+            found;
         case "ent.Unit.getName": field(object, "name");
         case "ent.Foe.isUnderMyControl": field(field(field(object, "summonOwner"), "player"), "isMe") == true;
         case "ent.GameObject.resolveProxy": field(object, "proxy") == null ? object : field(object, "proxy");

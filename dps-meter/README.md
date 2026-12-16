@@ -32,6 +32,14 @@ To investigate a fight, open its detailed report, select **Damage dealt** and **
 
 See [How DPS Meter identifies damage sources](https://github.com/xWink/farever-mods/blob/main/dps-meter/damage-attribution.md) for the matching rules, class and weapon examples, and limits of saved logs.
 
+## How healing gets a skill name
+
+Farever can send the healer, recipient, amount and critical flag without a skill name. The meter pairs that result with a visible healing effect. If the effect never plays, a matching immediate healing step can identify the spell. For some passive heals, such as Flowing Vitality, the meter also checks whether a specific trigger predicts the amount you received.
+
+**Unknown healing** still counts toward your healing and HPS. **Regen / unattributed** means the meter saw HP rise without enough evidence to identify a healer. Expand a heal in the detailed report to see **Attributed via** when the meter used extra evidence. These checks apply to newly recorded fights.
+
+See [How DPS Meter identifies healing sources](https://github.com/xWink/farever-mods/blob/main/dps-meter/healing-attribution.md) for supported triggers, overlapping heals and how remote healing is estimated.
+
 ## Fareverly
 
 Compare your clears on the [Farever leaderboards](https://fareverly.com/leaderboards), explore saved fights in the [combat-log analyzer](https://fareverly.com/analyze), and follow the [Getting Started guide](https://fareverly.com/getting-started) to connect your game.

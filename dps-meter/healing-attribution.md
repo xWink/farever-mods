@@ -1,8 +1,12 @@
-# Healing attribution investigation
+# How DPS Meter identifies healing sources
 
-Updated for the supplied December 3 client (0.4.0.34420).
-The observations below come from the current client bytecode, not assumptions
-based on another meter's UI. The implementation is independent of Farever Book.
+Farever 0.4.0.34420 and 0.4.1.34674 can report an exact heal without identifying
+the skill. The meter keeps the amount, critical flag, caster and recipient even
+if the skill stays **Unknown healing**. A visible effect without a result can
+still supply an estimated heal. A positive HP change on its own identifies
+neither the caster nor the ability.
+
+## What the client can see
 
 | Evidence | What it establishes | Limitation |
 | --- | --- | --- |
@@ -16,6 +20,83 @@ based on another meter's UI. The implementation is independent of Farever Book.
 | `Unit.combatStats` | Has healing counters in the runtime type | These counters are absent from the unit's serialization schema/network synchronization. They cannot supply remote combat logs. |
 | `Unit.receiveHeal`, `Unit.updateRegenerations`, `lastRegenTick` | Where server healing/regen would be applied | First two are throwing `!isServer` stubs in the shipped client; regen tick is not replicated. Do not hook/call these expecting client data. |
 
+## Recovering missing skill names
+
+The game sends the healing result and the visible effect separately. For example,
+a Mage can receive a totem heal and a Spark Beam heal almost together. When
+the effects arrive in the opposite order, matching the first effect to the
+first result can swap the labels while leaving total HPS correct.
+
+The meter first checks the caster, recipient and any explicit skill ID. It pairs
+each visual with at most one result within **120 ms**. Two additional checks
+can identify locally produced heals. Both require an existing exact result
+within **5 ms** of the trigger, using the original observation times.
+
+### Immediate healing steps
+
+The client sometimes receives `BaseSkill.clientsPlayStep__impl` even when
+`playHitHealFX` is missing. The meter resolves the live step by name, index or
+variation and checks the local owner, recipient and required mastery. Only
+immediate, code-triggered steps with one eligible healing effect qualify. A
+self-heal can have no aim. An explicit target must resolve to the right entity.
+Delayed, area, repeating, multi-effect and unverified conditional steps are
+excluded.
+
+Examples include Ignore Pain, Lifestealing, Radiant Verdict and Spark Beam
+with its healing mastery. Without a visual or a predicted amount, an individual
+result must be isolated from nearby heals by that caster on that recipient.
+A matching step can still identify a critical heal.
+
+### Scripted self-heals
+
+`SkillScript.applyHeal` can run without a healing step or a visible hit effect.
+The meter checks live ownership and skill data, then compares a predicted
+amount with a **noncritical** result on the local player. A prediction can
+supply a name only. It never adds output, replaces an amount or rolls a crit.
+
+| Ability | Independent observation | Amount check |
+| --- | --- | --- |
+| Flowing Vitality | Replicated Spark decrease during combat with the talent active | Live maximum HP times the rank fraction and supported number of thresholds. Skip spends with two possible positive amounts due to the hidden remainder. |
+| Defensive Discharge | The local Spark Golem loses its counter one stack below the trigger threshold with an eligible stop reason | Live maximum HP times the talent fraction. Skip fractions that Flowing Vitality could also produce. |
+| Catalyst Recovery | A linked Spark Golem attack or a burn traced to that golem | Reported damage times the learned talent's ratio. |
+| Swarm Lord | A matching Hive Swarm hit from the local player | Reported swarm damage times the passive's ratio. Poison ticks do not qualify. |
+| Blood Oath | A verified basic attack from the player's Nightling summon | Reported damage times the summon attack's healing ratio. |
+| Flask | A local `ConsumeFlask` ends normally with the correct cast context | The flask's heal amount at its current rank. Canceled, interrupted and forced stops do not qualify. |
+
+The amount tolerance is two parts in ten million to allow floating-point
+rounding. A changed modifier, unconfirmed summon, missing trigger or ambiguous
+match can leave a result unnamed. The counter removal reason for Defensive
+Discharge and the timing of the flask's cast completion still need confirmation
+in live combat. Groundswell Strike requires kill credit that a nearby death
+alone cannot establish. The Nightling support link also needs evidence about
+incoming damage and the other end of the link. Neither gets a script shortcut.
+
+### Overlaps, timing and saved logs
+
+- Each trigger can supply at most one label. Named results and results still
+  waiting for another callback can disqualify a match. A competing trigger
+  also blocks a new label.
+- A single attack can trigger several copies of a heal. For a burst of two
+  through eight results, the meter requires an equal number of distinct
+  immediate steps. Every step must fit every result and agree on the skill,
+  parent and activation. The meter fills only missing labels. A conflicting
+  visual, repeated timestamp or missing step blocks this shortcut.
+- When exactly two anonymous results have two visuals, an independent step can
+  correct reversed labels if both new pairings fit the 120 ms window and
+  nothing contradicts them. When only one visual exists, moving it requires
+  both a script amount match on one result and a matching step on the other.
+  The exchange affects skill metadata only. The original visual pairing can
+  still be ambiguous when these checks fail.
+- The meter can hold a pair across a flush or wait for a pending damage label
+  for up to about 245 ms from the heal, plus the flush interval. This does
+  not widen the matching windows. The extra queue holds at most 128 detached
+  trigger records. Overflow suppresses inference instead of picking a winner.
+- In a detailed report, expand a heal to see **Attributed via**. New timeline
+  rows can carry `healingEvidence` or an `unmatchedReason`. The ability breakdown
+  can group a child effect under its parent skill. Logs keep the first
+  observation's time and sequence. They do not preserve every raw callback,
+  so an old timeline or summary cannot reconstruct missing trigger evidence.
+
 ## Collection rules
 
 1. Take exact results when delivered. Pair one FX with one result by caster,
@@ -23,8 +104,8 @@ based on another meter's UI. The implementation is independent of Farever Book.
    For overlapping heals from one caster on the same recipient, the packet has no shared event ID; the per-skill split may be ambiguous.
    Equal-sized repeated casts/ticks are not deduplicated against one another.
 2. Capture the meter-owned fight destinations when evidence arrives. Delay
-   archiving until its pending evidence settles; do not resolve against the current
-   phase later. No native hit/skill objects are retained after the hook returns.
+   archiving until its pending evidence settles. The healing queue retains
+   detached data and the original fight destinations.
 3. Retain HP gains only as a lower bound for missing output estimates and to
    distinguish sourced healing from the existing unattributed-recovery bucket.
    Match either arrival order; allocate each gain once within the nearest event
@@ -73,6 +154,18 @@ Full-health snapshots and HP-loss evidence used only for effective healing have
 been removed.
 
 ## Validation
+
+Run `haxe test.hxml` in the DPS Meter directory for the regression suite.
+The healing tests include both callback orders, split flushes, conflicting
+triggers, withheld visuals and simulated overlaps based on observed Mage heal
+amounts. The simulated timings cannot establish a live recovery rate.
+
+For the optional catalog audit, set `FAREVER_CDB` to an extracted game
+`data.cdb` and run `haxe test-healing-abilities.hxml`. The December catalog
+contains 1,545 skills and 3,548 steps. Of 64 steps with healing effects,
+15 self and 9 targeted steps passed the synthetic checks. One targeted step
+belongs to an enemy, leaving 23 eligible player steps. Eligibility depends
+on which callbacks actually arrive in combat.
 
 Regression tests cover output preservation, FX/RPC deduplication, both HP/FX
 arrival orders, remote self-heals and remote-to-remote heals, status instigators,

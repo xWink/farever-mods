@@ -2,8 +2,8 @@ package dpsmeter;
 
 import dpsmeter.CombatModel;
 
-private typedef HealEvidence = {
-    event:DamageEvent, scope:Null<HealingScope>, key:String, exact:Bool, fx:Bool,
+typedef HealEvidence = {
+    event:DamageEvent, scope:Null<HealingScope>, key:String, exact:Bool, visual:Null<DamageEvent>, visualKey:String,
     time:Float, lastTime:Float, resultTime:Null<Float>, outputFloor:Float
 };
 private typedef HealthEvidence = {
@@ -17,6 +17,7 @@ private typedef HealingTarget = {heals:Array<HealEvidence>, health:Array<HealthE
     A replicated gain is spent once across all casters. Bounded, event-driven;
     no scanning units, polling HP, or retaining native objects. */
 class HealingCapture {
+    public final attribution = new HealingAttribution();
     public var onRecorded:Null<DamageEvent->Void>;
     public static inline var WINDOW:Float = .12;
     // A network/render burst can contain several heals contributing to one HP
@@ -43,33 +44,33 @@ class HealingCapture {
         // Pair only complementary notifications, one-to-one. Repeated ticks,
         // self-heals and equal-sized casts remain separate healing events.
         for (h in t.heals) if (h.event.source == e.source && (h.key == key || h.key == "" || key == "")
-            && Math.abs(h.time - e.time) <= WINDOW && (exact ? !h.exact : !h.fx)) {
+            && Math.abs(h.time - e.time) <= WINDOW && (exact ? !h.exact : h.visual == null)) {
             var authoritative = exact ? e : h.event;
             var visual = exact ? h.event : e;
-            // Only the FX carries the live ability, including item/origin. Keep
-            // the exact amount/crit and the first observation's sequence/time.
-            if (visual.skill != "") {
-                authoritative.skill = visual.skill; authoritative.activation = visual.activation;
-            }
-            if (visual.timeline != null) {
-                if (h.event.timeline != null && visual.timeline != h.event.timeline) {
-                    visual.timeline.seq = h.event.timeline.seq; visual.timeline.time = h.event.timeline.time;
+            // Reconcile output and scopes immediately. Defer the skill label
+            // until independent evidence has had a chance to arrive.
+            if (exact) {
+                h.visualKey = h.key; h.key = key;
+                h.exact = true; h.resultTime = e.time;
+                if (visual.timeline != null && authoritative.timeline != null) {
+                    authoritative.timeline.seq = visual.timeline.seq;
+                    authoritative.timeline.time = visual.timeline.time;
                 }
-                authoritative.timeline = visual.timeline;
-            }
+            } else h.visualKey = key;
+            h.visual = visual;
             h.event = authoritative;
-            if (exact) { h.exact = true; h.resultTime = e.time; }
-            else h.fx = true;
             h.lastTime = Math.max(h.lastTime, e.time);
             if (h.scope == null) h.scope = scope;
             else if (scope != null) scope.finish();
             return;
         }
-        t.heals.push({event: e, scope: scope, key: key, exact: exact, fx: !exact,
+        t.heals.push({event: e, scope: scope, key: key, exact: exact,
+            visual: exact ? null : e, visualKey: exact ? "" : key,
             time: e.time, lastTime: e.time,
             resultTime: exact ? e.time : null, outputFloor: 0});
         if (t.heals.length > LIMIT) {
             var old = t.heals.shift();
+            attribution.discard(old);
             finish(old);
             // Dropping matching context must not relabel its HP as new regen.
             for (c in t.health) {
@@ -131,7 +132,7 @@ class HealingCapture {
             candidates = next;
         }
     }
-    public function flush(now:Float, force:Bool = false):Void {
+    public function flush(now:Float, force:Bool = false, ?pendingDamage:Float):Void {
         if (!force && now - lastUpdate < .1) return;
         lastUpdate = now;
         var remove:Array<String> = [];
@@ -141,13 +142,19 @@ class HealingCapture {
             for (c in t.health) if (!c.settled && (force || now > c.time + WINDOW)) allocate(t, c);
             var ready:Array<HealEvidence> = [];
             for (h in t.heals) {
-                // Allow either arrival order. Only extend the normal grace
-                // period when a later HP update still needs to settle.
+                // Allow either arrival order, including later HP updates.
                 var until = h.lastTime + WINDOW;
                 for (c in t.health) if (distance(h, c.time) <= WINDOW)
                     until = Math.max(until, c.time + WINDOW);
+                // A damage-triggered self heal can arrive before the matching
+                // damage label. Wait only while a relevant packet is pending.
+                if (pendingDamage != null && h.exact && h.event.skill == "" && !h.event.critical
+                    && (h.visual == null || t.heals.length > 1)
+                    && h.event.source == uid && pendingDamage <= h.event.time + HealingAttribution.BURST)
+                    until = Math.max(until, h.event.time + 2 * WINDOW + HealingAttribution.BURST);
                 if (force || now > until) ready.push(h);
             }
+            if (ready.length != 0) attribution.resolve(uid, t.heals, ready, now, force);
             for (h in ready) {
                 t.heals.remove(h);
                 finish(h);
@@ -173,10 +180,12 @@ class HealingCapture {
             if (t.heals.length == 0 && t.health.length == 0) remove.push(uid);
         }
         for (uid in remove) { targets.remove(uid); targetCount--; }
+        attribution.expire(now, force);
     }
     function finish(h:HealEvidence):Void {
         var e = h.event;
-        if (!h.exact) {
+        if (h.exact) HealingAttribution.label(h);
+        else {
             e.estimatedHealing = true; e.unknownHealingCrit = true;
             // Measured recovery is a lower bound even if scaling/scripts/crit
             // made the heal larger than the client-side base calculation.

@@ -144,6 +144,12 @@ class DpsMeterMod {
         if (collector != null && config.enabled && info != null && G.field(instance, "simulatingServer") != true)
             try collector.healing(DisplayHit.resolve(target), new DisplayHit(info, false), haxe.Timer.stamp()) catch (_:Dynamic) {}
     }
+    @:hlx.prefix(ent.HeroAttributes.set_spark)
+    static function observeSpark(instance:Dynamic, value:Float):HlxPrefixResult<Float> {
+        if (collector != null && config.enabled) try collector.healingScripts.spark(instance, value, haxe.Timer.stamp())
+        catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Spark healing: " + Std.string(error)); }
+        return Continue;
+    }
     @:hlx.prefix(ent.UnitAttributes.set_health)
     static function observeHealth(instance:Dynamic, value:Float):HlxPrefixResult<Float> {
         if (timeline != null) try timeline.health(instance, value) catch (error:Dynamic) timeline.report(error);
@@ -224,14 +230,20 @@ class DpsMeterMod {
         variation:String, target:Dynamic, position:Dynamic, result:Void):Void {
         // The shipped client receives skill steps here. Passive procs can
         // execute without Skill.start; AoE hits and DoT ticks arrive later.
-        if (collector != null && config.enabled && target != null)
-            try collector.frames.directStep(instance, step, target, haxe.Timer.stamp(), stepIndex, variation)
-            catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Damage step: " + Std.string(error)); }
+        if (collector != null && config.enabled) {
+            var now = haxe.Timer.stamp();
+            if (target != null) try collector.frames.directStep(instance, step, target, now, stepIndex, variation)
+                catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Damage step: " + Std.string(error)); }
+            try collector.healingSteps.step(instance, step, stepIndex, variation, target, now)
+                catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Healing step: " + Std.string(error)); }
+        }
         if (collector != null) try collector.procStep(instance, haxe.Timer.stamp())
             catch (error:Dynamic) trace("[DPS Meter] Proc cast capture: " + Std.string(error));
     }
     @:hlx.prefix(st.skill.Skill.doStop)
     static function recordSkillStop(instance:Dynamic, reason:Dynamic):HlxPrefixResult<Void> {
+        if (collector != null && config.enabled) try collector.healingScripts.skillStopped(instance, reason, haxe.Timer.stamp())
+        catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Flask healing: " + Std.string(error)); }
         if (timeline != null) try timeline.stopped(instance, reason) catch (error:Dynamic) timeline.report(error);
         return Continue;
     }
@@ -292,6 +304,8 @@ class DpsMeterMod {
     }
     @:hlx.prefix(st.skill.Status.doStop)
     static function recordStatusStop(instance:Dynamic, reason:Dynamic):HlxPrefixResult<Void> {
+        if (collector != null && config.enabled) try collector.healingScripts.statusStopped(instance, reason, haxe.Timer.stamp())
+        catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Status healing: " + Std.string(error)); }
         if (collector != null && config.enabled) try collector.frames.statusStopped(instance, reason, haxe.Timer.stamp())
         catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Could not read status payout: " + Std.string(error)); }
         if (timeline != null) try timeline.statusRemoved(instance, reason) catch (error:Dynamic) timeline.report(error);
@@ -373,6 +387,7 @@ class DpsMeterMod {
             if (config.enabled) collector.update(instance, now);
             else {
                 collector.frames.clear(); collector.interruptRecording(); collector.healingCapture.flush(now, true);
+                collector.resetHealingEvidence();
                 timeline.update(G.field(instance, "hero"), now);
             }
             flushFights();

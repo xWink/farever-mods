@@ -29,6 +29,7 @@ class DamageFrames {
     public static inline var SPARK_ITEM = "SparkCube";
     static final SINGLE:Array<DamageEffect> = [{affinity:"", heroic:null, alignment:null, area:false, stepId:null}];
     var amounts:Array<Amount> = [];
+    public inline function pendingFrom():Null<Float> return amounts.length == 0 ? null : amounts[0].time;
     var visuals:Map<String, Array<Visual>> = [];
     var visualCount = 0;
     var baseAttacks:Map<String, Bool> = [];

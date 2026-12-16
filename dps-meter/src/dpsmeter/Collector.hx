@@ -9,6 +9,8 @@ class Collector {
     public var model:CombatModel;
     public var timeline:NativeTimeline;
     public final frames:DamageFrames;
+    public final healingSteps:HealingSteps;
+    public final healingScripts:HealingScripts;
     var config:MeterSettings;
     var hero:Dynamic;
     var layer:Dynamic;
@@ -38,7 +40,11 @@ class Collector {
     var recentProcStatuses:Map<String, Float> = [];
     public function new(config:MeterSettings, ?timeline:NativeTimeline) {
         this.config = config;
+        healingSteps = new HealingSteps(noteHealing);
+        healingScripts = new HealingScripts(noteHealing);
         frames = new DamageFrames((target, hit, now) -> {
+            if (!hit.incomingOnly) try healingScripts.damage(hit, now)
+                catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Healing trigger: " + Std.string(error)); }
             if (timeline != null) try timeline.damage(target, hit, now) catch (error:Dynamic) timeline.report(error);
             if (!hit.incomingOnly) try damage(target, hit, now) catch (_:Dynamic) interruptRecording();
         }, (target, now) -> {
@@ -63,6 +69,7 @@ class Collector {
         frames.flush(now, changed);
         if (changed) {
             frames.clear();
+            resetHealingEvidence();
             healingCapture.flush(now, true);
             model.reset(now); hero = nextHero; layer = nextLayer;
             groupMembers = []; lastGroupSeen = -1; lastRoster = -1;
@@ -78,7 +85,7 @@ class Collector {
             countedBombletAreas = []; goldenBombletUntil = [];
             recentProcSteps = []; recentProcStatuses = [];
         }
-        healingCapture.flush(now);
+        healingCapture.flush(now, false, frames.pendingFrom());
         if (timeline != null) timeline.update(hero, now);
         if (hero == null) return;
         if (now - lastRoster < 0.25) return;
@@ -464,6 +471,14 @@ class Collector {
         if (riftWait != null && G.call("st.Objective", "isCompleted", riftWait) == true) model.startRiftGates();
     }
     public var healingCapture:HealingCapture = new HealingCapture();
+    function noteHealing(source:String, target:String, skill:String, origin:String, time:Float, expected:Float, reason:String):Void {
+        if (!config.enabled || hero == null || source != G.uid(hero)) return;
+        healingCapture.attribution.note(source, target, skill, origin, time, expected, reason, model.activation(source, origin));
+    }
+    public function resetHealingEvidence():Void {
+        healingSteps.clear();
+        healingScripts.clear();
+    }
     public function healthChanged(attributes:Dynamic, after:Float, ?now:Float):Void {
         if (!config.enabled || hero == null) return;
         var host = G.field(attributes, "__host");
