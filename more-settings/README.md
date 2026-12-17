@@ -20,11 +20,13 @@ Visual limits work with **Performance improvements** on or off. **Max** preserve
 | Bees | 0 | 2 | 10 | 30 | Game default |
 | Bomblets | 0 | 5 | 25 | 50 | Game default |
 
-Quick casting and target-lock camera controls are provided by [Fix Target Lock](../fix-target-lock/).
+Enable **Combat → Quick cast** to hold a ground-targeted skill button to aim and release it to cast. A quick tap also works for queued skills. This option works without [Fix Target Lock](../fix-target-lock/).
 
 ## Installation and upgrade
 
 Requires HLX Core 0.0.8+, [Better Mod Settings](../better-mod-settings/), and [Mod Update Alerts](../mod-update-alerts/). Follow the [installation instructions](../README.md#installation), then configure the mod in **Game Menu → Mod Settings**.
+
+If you use Fix Target Lock, update both mods together. More Settings imports the previous Quick cast setting once if it was enabled in an active Fix Target Lock configuration. Fresh installs default to off. After migration, change the setting in More Settings.
 
 When upgrading from **More Audio Settings**, **Mute on Unfocus**, or the standalone **Disable Profanity Filter**, remove or disable the old mod binaries so both copies do not run. Keep their configuration files for migration. Audio controls previously offered by More Audio Settings are now available in the game itself.
 

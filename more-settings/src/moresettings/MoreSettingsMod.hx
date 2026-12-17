@@ -12,6 +12,8 @@ class MoreSettingsMod {
     @:hlx.config
     static var config:MoreSettingsConfig = SettingsData.defaults();
     static var hideUi = new HideUiBinding();
+    static var quickCast = new QuickCast();
+    static var reportedQuickCastError = false;
     static var reportedInputError:Bool = false;
     static var reportedDamageNumberError:Bool = false;
     static var cameraSmoothingFailed:Bool = false;
@@ -22,8 +24,14 @@ class MoreSettingsMod {
         if (!imported) imported = ConfigMigration.importLegacy();
         if (imported) config = ModConfig.load(HlxRuntime.moduleName(), config);
         var previous = ModConfig.load(HlxRuntime.moduleName(), {
-            disableProfanityFilter: (null:Null<Bool>)
+            disableProfanityFilter: (null:Null<Bool>),
+            quickCast: (null:Null<Bool>)
         });
+        if (previous.quickCast == null) {
+            // Only import the old effective setting once. A saved false wins.
+            var old = ModConfig.load("fix-target-lock", {enabled: true, quickCast: false});
+            config.quickCast = old.enabled && old.quickCast;
+        }
         if (previous.disableProfanityFilter == null) {
             // Preserve the standalone mod's preference when combining installs.
             config.disableProfanityFilter = previousProfanityPreference();
@@ -35,6 +43,7 @@ class MoreSettingsMod {
         BombletEffects.configure(VisualLimit.bomblets.count(config.bombletVisualLimit));
         PerformanceDamageNumbers.configure(VisualLimit.damage.count(config.damageNumberLimit));
         EnemyDistance.enabled = config.showEnemyDistance;
+        quickCast.enabled = config.quickCast;
         InputComfort.configure(config.preventCtrlFFullscreen,config.holdSkillRepeat,config.holdSkillRepeatDelay);
         StallMetrics.configure(config.performanceDiagnostics);
         DungeonPartyGuard.enabled = config.waitForParty;
@@ -58,6 +67,7 @@ class MoreSettingsMod {
             BombletEffects.configure(VisualLimit.bomblets.count(config.bombletVisualLimit));
             PerformanceDamageNumbers.configure(VisualLimit.damage.count(config.damageNumberLimit));
             EnemyDistance.enabled = config.showEnemyDistance;
+            quickCast.enabled = config.quickCast;
             InputComfort.configure(config.preventCtrlFFullscreen,config.holdSkillRepeat,config.holdSkillRepeatDelay);
             StallMetrics.configure(config.performanceDiagnostics);
             DungeonPartyGuard.enabled = config.waitForParty;
@@ -297,6 +307,52 @@ class MoreSettingsMod {
     static function suppressCtrlFFullscreen(action:String,checkKey:Dynamic,checkPad:Dynamic):HlxPrefixResult<Bool>
         return InputComfort.blockFullscreen(action) ? SkipWith(false) : Continue;
 
+    @:hlx.postfix(client.PlayerController.updateInputs)
+    static function afterPlayerInputs(instance:Dynamic, dt:Float, result:Void):Void
+        quickCast.observeController(instance);
+
+    @:hlx.postfix(client.UnitController.startTargetMode)
+    static function afterStartTargetMode(instance:Dynamic, skill:Dynamic, callback:Dynamic,
+        input:String, result:Void):Void
+        quickCast.start(instance, input);
+
+    @:hlx.prefix(client.UnitController.update)
+    static function beforeControllerUpdate(instance:Dynamic, dt:Float):HlxPrefixResult<Void> {
+        quickCast.beginUpdate(instance);
+        return Continue;
+    }
+
+    @:hlx.postfix(client.UnitController.update)
+    static function afterControllerUpdate(instance:Dynamic, dt:Float, result:Void):Void {
+        try quickCast.endUpdate(instance) catch (error:Dynamic) quickCastError(error);
+    }
+
+    @:hlx.postfix(client.UnitController.setJob)
+    static function afterJobChanged(instance:Dynamic, job:Dynamic, update:Dynamic,
+        onStop:Dynamic, result:Dynamic):Dynamic {
+        quickCast.stop(instance);
+        return result;
+    }
+
+    @:hlx.postfix(client.UnitController.onEnd)
+    static function afterControllerEnd(instance:Dynamic, result:Void):Void
+        quickCast.stop(instance);
+
+    @:hlx.prefix(lib.Input.isPressedWithoutMode)
+    static function confirmOnRelease(input:String):HlxPrefixResult<Bool> {
+        try {
+            var confirm = quickCast.confirm(input);
+            if (confirm != null) return SkipWith(confirm);
+        } catch (error:Dynamic) quickCastError(error);
+        return Continue;
+    }
+
+    static function quickCastError(error:Dynamic):Void {
+        if (reportedQuickCastError) return;
+        reportedQuickCastError = true;
+        trace("[More Settings] Quick cast: " + Std.string(error));
+    }
+
     @:hlx.prefix(client.UnitController.updateSkillInputs)
     static function beforeSkillInput(controller:Dynamic):HlxPrefixResult<Void> {
         InputComfort.begin(controller);
@@ -315,6 +371,7 @@ class MoreSettingsMod {
 
     @:hlx.prefix(GameApp.update)
     static function beforeUpdate(instance:Dynamic, dt:Float):HlxPrefixResult<Void> {
+        quickCast.beginFrame();
         DiagnosticHooks.update(instance, config.performanceOptimization);
         PerformanceHooks.update(instance, dt);
         AllyEffects.update(instance);
@@ -368,6 +425,7 @@ class MoreSettingsMod {
         PerformanceHooks.dispose();
         EnemyDistance.clear();
         BeeEffects.reset();BombletEffects.reset();PerformanceDamageNumbers.reset();
+        quickCast.reset();
         InputComfort.reset();
         DungeonLeaveButton.clear();
         try FancyDamageNumbers.dispose() catch (error:Dynamic) damageNumberError(error);

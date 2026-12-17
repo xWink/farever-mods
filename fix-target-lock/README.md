@@ -10,9 +10,12 @@ Keeps the selected enemy locked for single-target skills and adds optional targe
 - Automatically unlock a dead target (enabled by default).
 - Optionally allow switching targets while locked.
 - Optionally disable automatic camera movement while locked.
-- Enable quick casting to aim a ground-targeted skill while holding its key and cast on release.
 
 Changing area or character clears the lock.
+
+For ordinary free-look sensitivity while locked, turn off camera follow in Farever for your input device. The mod's **Disable automatic camera movement** stops steering while leaving the game's sensitivity setting in effect.
+
+Quick cast has moved to [More Settings](../more-settings/) under **Combat**.
 
 ## Installation
 

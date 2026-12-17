@@ -32,20 +32,7 @@
       "label": "Disable automatic camera movement",
       "tooltip": {
         "enabled": true,
-        "tooltipText": "Retains camera free-look while a target is locked."
-      }
-    },
-    {
-      "type": "title",
-      "label": "Quick Cast"
-    },
-    {
-      "key": "quickCast",
-      "type": "checkbox",
-      "label": "Enable quick cast",
-      "tooltip": {
-        "enabled": true,
-        "tooltipText": "Cast ground-targeted abilities by pressing and releasing the ability button. Hold down the ability button to aim."
+        "tooltipText": "Stops automatic steering. For normal free-look sensitivity, turn off target-lock camera follow in Farever for your mouse or controller."
       }
     }
   ]

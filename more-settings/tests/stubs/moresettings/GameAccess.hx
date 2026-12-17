@@ -13,6 +13,10 @@ class GameAccess {
     public static var failTerrainBinding:Bool = false;
     public static var inputActive:Bool = true;
     public static var releasedInput:String;
+    public static var heldInputs:Map<String, Bool> = ["Skill1" => true, "Skill2" => true];
+    public static var bindingsAvailable = true;
+    public static var usePad = false;
+    static var sampledInput:String;
     public static var failRelease:Bool = false;
     public static var releaseReads:Int = 0;
     public static var discoveryReads:Int = 0;
@@ -156,11 +160,22 @@ class GameAccess {
             var button:Dynamic = {parent:parent, visible:true, btnText:{text:args[2][0]}};
             (cast parent.children:Array<Dynamic>).push(button);
             {obj:button};
-        case "isReleased":
-            if (field(data, "_noCheckMode") != true) throw "Ground aim input mode was not bypassed";
+        case "isDown":
+            if (type != (usePad ? "gamepad.Pad" : "hxd.Key")) throw "Unexpected input device";
+            heldInputs[sampledInput] == true && sampledInput != releasedInput;
+        case "checkInput":
+            if (type != "lib.Input" || field(data, "_noCheckMode") != true) throw "Expected native aiming input";
             releaseReads++;
             if (failRelease) throw "Native input failed";
-            inputActive && releasedInput == args[0];
+            if (!bindingsAvailable) return false;
+            sampledInput = args[0];
+            if (usePad) {
+                var readPad:Dynamic->Bool = args[2];
+                readPad({button:1});
+            } else {
+                var readKey:Int->Bool = args[1];
+                readKey(49);
+            }
         default: throw "Unexpected native static call: " + type + "." + name;
     };
 }

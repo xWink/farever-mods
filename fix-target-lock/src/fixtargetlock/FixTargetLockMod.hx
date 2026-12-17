@@ -11,7 +11,6 @@ typedef TargetLockConfig = {
     var autoUnlockOnDeath:Bool;
     var quickSwapTarget:Bool;
     var disableCameraMovement:Bool;
-    var quickCast:Bool;
 }
 
 @:build(hlx.runtime.Mod.build())
@@ -21,8 +20,7 @@ class FixTargetLockMod {
         enabled: true,
         autoUnlockOnDeath: true,
         quickSwapTarget: false,
-        disableCameraMovement: false,
-        quickCast: false
+        disableCameraMovement: false
     };
 
     static inline var SETTINGS_CHANGED_TOPIC_PREFIX =
@@ -36,12 +34,30 @@ class FixTargetLockMod {
 
     static function main():Void {
         if (ConfigMigration.importLegacy()) loadConfig();
-        config.save();
+        saveDefaults();
         CombatHooks.configure(config);
         Bus.subscribe(
             SETTINGS_CHANGED_TOPIC_PREFIX + HlxRuntime.moduleName(),
             onBetterModSettingsChanged
         );
+    }
+
+    // ModConfig.load filters out retired keys. Preserve them on disk for
+    // More Settings to import regardless of which mod initializes first.
+    static function saveDefaults():Void {
+        var name = HlxRuntime.moduleName();
+        var saved:Dynamic = ModConfig.load(name, (null:Dynamic));
+        if (saved == null) {
+            config.save();
+            return;
+        }
+        var changed = false;
+        for (key in Reflect.fields(config)) {
+            if (Reflect.field(saved, key) != null) continue;
+            Reflect.setField(saved, key, Reflect.field(config, key));
+            changed = true;
+        }
+        if (changed) ModConfig.save(name, saved);
     }
 
     @:hlx.prefix(client.PlayerController.update)
@@ -83,8 +99,8 @@ class FixTargetLockMod {
 
     @:hlx.postfix(client.PlayerController.lockAutoTarget)
     static function finishLock(instance:Dynamic, result:Void):Void {
-        // The December lockTarget body is empty. Only complete native input
-        // decisions for the local controller, including normal reacquisition.
+        // Early December builds shipped an empty lockTarget. Only complete
+        // native input decisions for the local controller.
         if (inputController != null && instance == inputController) try {
             NativeLock.select(instance, GameAccess.field(instance, "autoTarget"));
         } catch (error:Dynamic) trace("[FixTargetLock] Applying lock: " + error);
@@ -102,14 +118,14 @@ class FixTargetLockMod {
 
     @:hlx.prefix(GameApp.update)
     static function beforeFrame(instance:Dynamic, dt:Float):HlxPrefixControl {
-        CombatHooks.beginFrame();
+        CombatHooks.reset();
         inputController = null;
         return Continue;
     }
 
     @:hlx.prefix(GameApp.dispose)
     static function beforeDispose(instance:Dynamic):HlxPrefixControl {
-        CombatHooks.dispose();
+        CombatHooks.reset();
         lockLifecycle.reset();
         inputController = lastController = null;
         return Continue;

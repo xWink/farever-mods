@@ -167,6 +167,15 @@
       ]
     },
     {
+      "key": "quickCast",
+      "type": "checkbox",
+      "label": "Quick cast",
+      "tooltip": {
+        "enabled": true,
+        "tooltipText": "Hold a ground-targeted skill button to aim and release it to cast. Tap to cast immediately."
+      }
+    },
+    {
       "key": "holdSkillRepeat",
       "type": "checkbox",
       "label": "Hold skill button to repeat it",

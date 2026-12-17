@@ -16,6 +16,7 @@ class SettingsTest {
 
     static function main():Void {
         cameraFov(); cameraSmoothing(); bossHealth(); hideUiBinding(); policy(); classification(); presentation(); ownPresentation();
+        QuickCastTest.run();
         Sys.println('More Settings: $checks checks passed.');
     }
 

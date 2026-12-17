@@ -125,8 +125,14 @@ class CombatUiTest {
             "bee limit follows damage number limit");
         eq(keys.indexOf("bombletVisualLimit"), keys.indexOf("beeVisualLimit") + 1,
             "bomblet limit follows bee limit");
-        eq(keys.indexOf("holdSkillRepeat"), keys.indexOf("bombletVisualLimit") + 1,
-            "hold skill repeat is available in Combat");
+        var quick = keys.indexOf("quickCast");
+        eq(quick, keys.indexOf("bombletVisualLimit") + 1, "quick cast follows visual limits");
+        eq(keys.lastIndexOf("quickCast"), quick, "quick cast appears once");
+        eq(rows[quick].type, "checkbox", "quick cast is a toggle");
+        var section = "";
+        for (i in 0...quick) if (rows[i].type == "title") section = rows[i].label;
+        eq(section, "Combat", "quick cast belongs to Combat");
+        eq(keys.indexOf("holdSkillRepeat"), quick + 1, "hold-to-repeat follows quick cast");
         eq(keys.indexOf("holdSkillRepeatDelay"), keys.indexOf("holdSkillRepeat") + 1,
             "repeat delay appears directly below hold-to-repeat");
         var delay = rows[keys.indexOf("holdSkillRepeatDelay")];

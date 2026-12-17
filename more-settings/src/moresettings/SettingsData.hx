@@ -19,6 +19,7 @@ typedef MoreSettingsConfig = {
     var beeVisualLimit:Dynamic;
     var bombletVisualLimit:Dynamic;
     var showEnemyDistance:Bool;
+    var quickCast:Bool;
     var holdSkillRepeat:Bool;
     var holdSkillRepeatDelay:Float;
     var showSkillIconNextToDamageNumber:Bool;
@@ -76,6 +77,7 @@ class SettingsData {
         beeVisualLimit: "Max",
         bombletVisualLimit: "Max",
         showEnemyDistance: false,
+        quickCast: false,
         holdSkillRepeat: false,
         holdSkillRepeatDelay: HoldRepeat.DEFAULT_DELAY,
         showSkillIconNextToDamageNumber: false,

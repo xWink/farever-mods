@@ -141,3 +141,16 @@ The combat suite exercises tap, swap, hold, death, a rejected setter,
 temporarily ineligible targets, area changes, camera settings and Quick Cast.
 For the in-game check, aim at two enemies with Quick Swap on and off, hold to
 unlock, and release a ground-targeted ability with Quick Cast enabled.
+
+## December 17 update
+
+In 0.4.2.35246, `PlayerController.isCamLocked` checks for a resolved target
+and the active device's follow option (`targetLockCamFollow` for mouse,
+`targetLockCamFollowPad` for controller). Both automatic steering and
+`UnitController.getCameraSensitivityRatio` use this check. Disabling follow
+in Farever keeps the user's usual sensitivity on both axes. Setting only
+`LockRotateSpeed` to zero in Fix Target Lock leaves the game's locked
+sensitivity multiplier active if native follow is on.
+
+Quick Cast and its [input tests](../../more-settings/tests/QuickCastTest.hx)
+now live in More Settings. Fix Target Lock no longer handles skill releases.

@@ -111,7 +111,7 @@ jobs:
           ../.combat-hashlink/hl build/social-interact-test.hl
           haxe -cp src -cp ../shared/src -cp tests/social-stubs -cp tests -main ChatTimestampsTest -hl build/chat-timestamps-test.hl
           ../.combat-hashlink/hl build/chat-timestamps-test.hl
-      - name: Test regional own and allied effects on HashLink
+      - name: Test quick cast and regional effects on HashLink
         working-directory: more-settings
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/.combat-hashlink

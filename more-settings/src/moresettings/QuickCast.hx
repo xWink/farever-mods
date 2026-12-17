@@ -1,6 +1,6 @@
-package fixtargetlock;
+package moresettings;
 
-import fixtargetlock.GameAccess as G;
+import moresettings.GameAccess as G;
 
 /** Confirm native ground aiming when its bound action is released. */
 class QuickCast {
