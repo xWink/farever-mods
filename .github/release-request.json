@@ -1,7 +1,7 @@
 {
   "project": "dps-meter",
-  "version": "1.12.5",
-  "commit": "059b4d448946e0a5ece356d4af50f810316b8248",
-  "notes": "Reduced amount of unknown damage and healing in logs",
+  "version": "1.12.6",
+  "commit": "3a7c669d7a504a2ae1df9b26d8ac03116d0322f7",
+  "notes": "Reduced unknown damage for some priest builds",
   "dry_run": false
 }
