@@ -29,6 +29,23 @@ class DamageTargets {
 
     public function new() {}
     public inline function pending():Bool return cues.length != 0;
+
+    // A full set of server-directed steps can corroborate the order of
+    // delayed effects. Check every ordinal, never the order of local FX.
+    // Missing cues give no information. A complete contradiction is a veto.
+    public function stepOrder(pair:String, start:Float, end:Float, first:String, second:String, count:Int):Int {
+        if (cues.length == 0 || cues.length > 128) return 0;
+        var a = 0, b = 0, reversed = false;
+        for (c in cues) {
+            if (c.time > end + WINDOW) break;
+            if (c.time < start - WINDOW || c.pair != pair || c.spent || !c.strict || c.attack
+                || c.affinity != "Magic" || c.evidence == PROJECTILE) continue;
+            if (c.id == first) a++;
+            if (c.id == second && ++b > a) reversed = true;
+        }
+        if (a > count || b > count) return -1;
+        return a == count && b == count ? (reversed ? -1 : 1) : 0;
+    }
     public function clear():Void {
         cues.resize(0);
         volley.resize(0);

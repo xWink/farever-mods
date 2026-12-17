@@ -9,7 +9,7 @@ typedef HealEvidence = {
 private typedef HealthEvidence = {
     time:Float, scope:Null<HealingScope>, settled:Bool, remaining:Float
 };
-private typedef HealingTarget = {heals:Array<HealEvidence>, health:Array<HealthEvidence>};
+private typedef HealingTarget = {heals:Array<HealEvidence>, health:Array<HealthEvidence>, wave:Bool};
 
 /** Reconcile the owner-only result RPC with widely visible heal FX and replicated
     HP. HP correlation only supplies a lower bound for missing output estimates
@@ -20,6 +20,8 @@ class HealingCapture {
     public final attribution = new HealingAttribution();
     public var onRecorded:Null<DamageEvent->Void>;
     public static inline var WINDOW:Float = .12;
+    // The local wave visual can precede its result by more than one tick.
+    static inline var WAVE_LIMIT:Float = .16;
     // A network/render burst can contain several heals contributing to one HP
     // update. Use the nearest burst inside the correlation window.
     static inline var BURST:Float = .12;
@@ -34,35 +36,33 @@ class HealingCapture {
         if (t == null) {
             // An exceptionally crowded scene still cannot grow this forever.
             if (targetCount >= 128) flush(now, true);
-            t = {heals: [], health: []}; targets[uid] = t; targetCount++;
+            t = {heals: [], health: [], wave:false}; targets[uid] = t; targetCount++;
         }
         return t;
     }
     public function heal(e:DamageEvent, scope:Null<HealingScope>, key:String, exact:Bool):Void {
         if (scope == null && e.timeline == null) return;
         var t = target(e.target, e.time);
+        // Any third notification vetoes the delayed match, including one
+        // consumed immediately by the ordinary 120 ms matcher.
+        var wave = t.wave;
+        t.wave = false;
         // Pair only complementary notifications, one-to-one. Repeated ticks,
         // self-heals and equal-sized casts remain separate healing events.
         for (h in t.heals) if (h.event.source == e.source && (h.key == key || h.key == "" || key == "")
             && Math.abs(h.time - e.time) <= WINDOW && (exact ? !h.exact : h.visual == null)) {
-            var authoritative = exact ? e : h.event;
-            var visual = exact ? h.event : e;
-            // Reconcile output and scopes immediately. Defer the skill label
-            // until independent evidence has had a chance to arrive.
-            if (exact) {
-                h.visualKey = h.key; h.key = key;
-                h.exact = true; h.resultTime = e.time;
-                if (visual.timeline != null && authoritative.timeline != null) {
-                    authoritative.timeline.seq = visual.timeline.seq;
-                    authoritative.timeline.time = visual.timeline.time;
-                }
-            } else h.visualKey = key;
-            h.visual = visual;
-            h.event = authoritative;
-            h.lastTime = Math.max(h.lastTime, e.time);
-            if (h.scope == null) h.scope = scope;
-            else if (scope != null) scope.finish();
+            pair(h,e,scope,key,exact);
             return;
+        }
+        if (e.source == e.target && scope != null && scope.local(e.source) && e.amount > 0 && Math.isFinite(e.amount)) {
+            // Both expanding waves lock a recipient out for their full
+            // duration. A second tick on the same target cannot explain the gap.
+            if (!exact && t.heals.length == 0 && key == e.skill)
+                t.wave = key == "Priest_Prayer_Life" || key == "Priest_BeaconOfHope_Status";
+            else if (wave && exact && t.heals.length == 1 && key == "" && e.skill == "") {
+                var fx = t.heals[0];
+                t.wave = e.time > fx.time + WINDOW && e.time <= fx.time + WAVE_LIMIT && scope.sameFights(fx.scope);
+            }
         }
         t.heals.push({event: e, scope: scope, key: key, exact: exact,
             visual: exact ? null : e, visualKey: exact ? "" : key,
@@ -78,6 +78,46 @@ class HealingCapture {
                 if (c.scope != null) { c.scope.finish(); c.scope = null; }
             }
         }
+    }
+    static function pair(h:HealEvidence, e:DamageEvent, scope:Null<HealingScope>, key:String, exact:Bool):Void {
+        // Reconcile output and scopes immediately. Defer the skill label
+        // until independent evidence has had a chance to arrive.
+        if (exact) {
+            h.visualKey = h.key; h.key = key;
+            h.exact = true; h.resultTime = e.time;
+            if (h.visual.timeline != null && e.timeline != null) {
+                e.timeline.seq = h.visual.timeline.seq;
+                e.timeline.time = h.visual.timeline.time;
+            }
+            h.event = e;
+        } else {
+            h.visualKey = key;
+            h.visual = e;
+        }
+        h.lastTime = Math.max(h.lastTime, e.time);
+        if (h.scope == null) h.scope = scope;
+        else if (scope != null) scope.finish();
+    }
+
+    // Only an isolated visual followed by one exact self-heal can reach
+    // this pass. Give that packet its complete normal window first. Resolve
+    // before HP allocation so an estimate cannot consume the same gain twice.
+    function waitingForWave(t:HealingTarget, now:Float, force:Bool, pendingDamage:Null<Float>):Bool {
+        var fx = t.heals[0], result = t.heals.length == 2 ? t.heals[1] : null;
+        if (result == null) {
+            if (!force && now <= fx.time + WAVE_LIMIT) return true;
+        } else if (!attribution.competesWithWave(result.event)) {
+            var e = result.event;
+            var pending = pendingDamage != null && !e.critical && pendingDamage <= e.time + HealingAttribution.BURST;
+            var deadline = e.time + (pending ? 2 * WINDOW + HealingAttribution.BURST : WINDOW);
+            if (now > deadline) {
+                pair(fx,e,result.scope,result.key,true);
+                t.heals.pop();
+                if (e.timeline != null) e.timeline.healingEvidence = "Delayed self-healing wave";
+            } else if (!force) return true;
+        }
+        t.wave = false;
+        return false;
     }
     public function health(uid:String, before:Float, after:Float, now:Float, scope:Null<HealingScope>):Void {
         if (uid == "" || before <= 0 || !Math.isFinite(before) || !Math.isFinite(after) || before >= after) {
@@ -137,6 +177,7 @@ class HealingCapture {
         lastUpdate = now;
         var remove:Array<String> = [];
         for (uid => t in targets) {
+            if (t.wave && waitingForWave(t, now, force, pendingDamage)) continue;
             // Wait for either arrival order before allocating each gain once.
             // A separate damage update is not a reason to discard this gain.
             for (c in t.health) if (!c.settled && (force || now > c.time + WINDOW)) allocate(t, c);

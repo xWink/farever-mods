@@ -42,6 +42,14 @@ class HealingAttribution {
                 (!e.critical && Math.abs(e.amount - q.expected) <= q.expected * 2e-7));
     }
 
+    /** A delayed wave is a fallback. A possible script or direct step wins. */
+    public function competesWithWave(e:DamageEvent):Bool {
+        if (e.time <= overloadedUntil + WINDOW) return true;
+        for (q in cues) if (q.source == e.source && q.target == e.target && Math.abs(q.time - e.time) <= WINDOW)
+            return true;
+        return false;
+    }
+
     // Count named and younger results too. A cue that could describe either
     // packet cannot be reused when one of them leaves the queue.
     public function discard(h:HealEvidence):Void {

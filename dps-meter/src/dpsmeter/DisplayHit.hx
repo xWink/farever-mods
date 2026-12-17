@@ -18,6 +18,7 @@ class DisplayHit {
     public var weaponHit = false;
     public var frostStack = false;
     public var priorCrit = false;
+    public var sunlight = false;
     public var unmatched:String = "";
     public var overlapExamples:String = "";
     public var amount:Float;

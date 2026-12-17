@@ -35,7 +35,8 @@ class DamageOnHitTest {
             {mark:"Rogue_Talent_Vampiric_Mark_Stack", skill:blades, attack:false, magic:false, crit:false},
             {mark:"Rogue_Talent_Oppressive_Shadows_Counter", skill:blades, attack:false, magic:false, crit:false},
             {mark:"Priest_Talent_BurningRays_Status", skill:"Priest_Talent_Sunlight_Status", attack:false, magic:true, crit:true},
-            {mark:"Priest_Talent_Supremacy_Status", skill:"Priest_Talent_LuminescentCleave", attack:false, magic:true, crit:false}
+            {mark:"Priest_Talent_Supremacy_Status", skill:"Priest_Talent_LuminescentCleave", attack:false, magic:true, crit:false},
+            {mark:"Priest_Talent_AscendantBlame_Status", skill:"Priest_Talent_LuminescentCleave", attack:false, magic:true, crit:false}
         ];
         for (c in cases) {
             var affinity = c.magic ? "Magic" : "Physical";
@@ -164,6 +165,105 @@ class DamageOnHitTest {
         frames.flush(4.2);
         check(hits.length == 2 && hits[0].skillId == "Staff_Magefrost_Skill2" && hits[1].skillId == "Staff_Magefrost_Skill1",
             "The spell that consumes frost stacks cannot be the spell adding one");
+        var purging = "Priest_Talent_PurgingStrikes_Status", sun = "Priest_Talent_Sunlight_Status";
+        var blame = "Priest_Talent_AscendantBlame_Status", cleave = "Priest_Talent_LuminescentCleave";
+        function selfBuff():Dynamic return {kind:purging,owner:me,weakInstigator:me.__uid,
+            instigatorSkill:{kind:"Priest_Talent_PurgingStrikes"}};
+        function magic(amount:Float, crit:Bool):DisplayHit {
+            var next = hit("Magic",false,crit);
+            next.amount = amount;
+            return next;
+        }
+        function sunFx(victim:Dynamic, t:Float):Void {
+            var skill = {__type:"st.skill.Status",kind:sun,owner:me,weakInstigator:me.__uid,instigator:me,
+                inf:{id:sun,baseAttack:false,nature:4}};
+            frames.visual(victim, {skill:skill,affinity:"Magic"}, t);
+        }
+        for (mode in 0...14) {
+            var buff = selfBuff(), time = 1.;
+            h = magic(265,false);
+            switch mode {
+                case 0: buff.owner = a;
+                case 1: buff.weakInstigator = ally.__uid;
+                case 2: buff.instigatorSkill.kind = "Other";
+                case 3: buff.simulatingServer = true;
+                case 4: buff.removed = true;
+                case 5: time = .995;
+                case 6: h.attack = true;
+                case 7: h.affinity = "Raw";
+                case 8: h.incomingOnly = true;
+                case 9: h.amount = 0;
+                case 10: marks.applied(selfBuff(),purging,time);
+                case 11: note(blame);
+                case 12: h.skillId = "Known";
+            }
+            marks.applied(buff,purging,time);
+            if (mode == 13) marks.packet(hit("Magic"),"b",1.0001);
+            packet(h);
+            check(!h.sunlight && h.skillId == (mode == 12 ? "Known" : "") && !marks.pending(),
+                "Reject inapplicable self-buff " + mode);
+        }
+        for (first in [true,false]) {
+            h = magic(418,true);
+            if (first) marks.applied(selfBuff(),purging,1.);
+            note("Priest_Talent_BurningRays_Status");
+            if (!first) marks.applied(selfBuff(),purging,1.);
+            packet(h);
+            check(h.skillId == sun, "A self-buff and a victim marker can confirm the same Sunlight packet");
+        }
+        h = magic(418,true);
+        marks.applied(selfBuff(),purging,1.);
+        note(wound);
+        packet(h);
+        check(h.sunlight && h.directCrit && h.skillId == "", "A generic victim constraint cannot prove Sunlight");
+        for (mode in 0...12) {
+            h = magic(418,true);
+            marks.applied(selfBuff(),purging,1.);
+            packet(h);
+            check(h.sunlight && h.skillId == "", "A self-buff cannot identify a victim by itself");
+            var claim:dpsmeter.DamageFrames.Amount = {pair:me.__uid+"/a",hit:h,time:1.0003,target:a,buffs:0};
+            var skill:Dynamic = {kind:sun,owner:me,weakInstigator:me.__uid};
+            var effect:dpsmeter.DamageFrames.Visual = {time:1.02,skill:skill,attack:false,id:sun,origin:sun,affinity:"Magic"};
+            var group = [effect], amounts = [claim];
+            switch mode {
+                case 0: group.resize(0);
+                case 1: skill.owner = ally;
+                case 2: skill.weakInstigator = ally.__uid;
+                case 3: skill.simulatingServer = true;
+                case 4: effect.time = 1.13;
+                case 5: effect.contested = true;
+                case 6: effect.attack = true;
+                case 7: effect.affinity = "Raw";
+                case 8: group.push(effect);
+                case 9, 10:
+                    var other = magic(265,false);
+                    if (mode == 9) other.sunlight = true; else other.skillId = sun;
+                    amounts.push({pair:claim.pair,hit:other,time:1.001,target:a,buffs:0});
+            }
+            marks.resolve(amounts,1,[claim.pair => group]);
+            check(h.skillId == (mode == 11 ? sun : "") && h.sunlight, "Check Sunlight effects and rival claims " + mode);
+        }
+        // Replicate the packet order around 3.774 s in the Censer capture.
+        // FX order and timings are synthetic. A single effect cannot pay for
+        // both Sunlight packets, and a target on the self-buff would be wrong.
+        for (mode in 0...3) {
+            frames.clear(); hits.resize(0);
+            frames.statusApplied(status(blame),3.774476);
+            frames.packet(a,magic(939,true),3.77456);
+            frames.statusApplied(selfBuff(),3.77482);
+            frames.packet(a,magic(418,true),3.77491);
+            frames.statusApplied(selfBuff(),3.77502);
+            frames.packet(a,magic(265,false),3.77517);
+            sunFx(a,3.8);
+            if (mode != 1) sunFx(mode == 2 ? b : a,3.801);
+            fx(cleave,"Magic",{baseAttack:false,nature:5},3.802);
+            fx(purging,"Magic",{baseAttack:false,nature:4},3.803);
+            frames.flush(4.0);
+            check(hits.length == 3 && hits[0].amount == 939 && hits[1].amount == 418 && hits[2].amount == 265
+                && hits[0].critical && hits[1].critical && !hits[2].critical, "Preserve every packet and crit");
+            check(hits[0].skillId == cleave && hits[1].skillId == (mode == 0 ? sun : "")
+                && hits[2].skillId == (mode == 0 ? sun : ""), "Cleave then two Sunlight procs " + mode);
+        }
         Sys.println('On-damage status: $checks checks passed');
     }
 }

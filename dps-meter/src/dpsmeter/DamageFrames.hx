@@ -3,7 +3,10 @@ package dpsmeter;
 import dpsmeter.GameAccess as G;
 import haxe.ds.ObjectMap;
 
-typedef Amount = {time:Float, target:Dynamic, pair:String, hit:DisplayHit, buffs:Int, ?debuff:String};
+typedef Amount = {
+    time:Float, target:Dynamic, pair:String, hit:DisplayHit, buffs:Int,
+    ?debuff:String, ?censer:String, ?luonStack:Bool, ?storm:Bool, ?castigate:Int
+};
 typedef Visual = {
     time:Float, id:String, origin:String, skill:Dynamic, attack:Null<Bool>, affinity:String,
     ?contested:Bool, ?stepId:String, ?traits:Int, ?areaRpc:Bool, ?area:Bool, ?critOnly:Bool, ?payout:{claimed:Bool}
@@ -22,6 +25,8 @@ class DamageFrames {
     final projectiles = new DamageProjectile();
     final markers = new DamageMarkers();
     final onHit = new DamageOnHit();
+    final storm = new DamageStorm();
+    final castigate = new DamageCastigate();
     final spark = new DamageSpark();
     final collisions:DamageCollisions;
     static inline var OVERLAP = "overlapping skills";
@@ -47,6 +52,7 @@ class DamageFrames {
     public function clear():Void {
         amounts.resize(0); visuals.clear(); visualCount = 0;
         effects.clear(); baseAttacks.clear(); sparkPayouts.clear();
+        storm.clear(); castigate.clear();
         spark.clear(); evidence.clear(); procs.clear(); markers.clear(); onHit.clear(); collisions.clear(); targets.clear(); projectiles.clear();
     }
     public function packet(target:Dynamic, hit:DisplayHit, now:Float):Void {
@@ -56,6 +62,8 @@ class DamageFrames {
         var pair = hit.sourceId + "/" + to;
         collisions.observe(pair, hit, now);
         amounts.push({time:now, target:target, pair:pair, hit:hit, buffs:procs.snapshot(hit)});
+        if (storm.pending()) storm.packet(amounts[amounts.length - 1]);
+        if (hit.attack == true && hit.affinity == "Magic") castigate.packet(amounts[amounts.length - 1]);
     }
     public function death(target:Dynamic, now:Float):Void {
         // Keep death ordered with preceding packets without expiring FX for this or any other target.
@@ -154,8 +162,11 @@ class DamageFrames {
         if (group.length > 0) visuals.set(pair, group);
     }
 
-    public function statusApplied(status:Dynamic, now:Float):Void {
+    public function statusApplied(status:Dynamic, now:Float, refreshed:Bool = false):Void {
         var id:String = G.field(status, "kind");
+        if (!refreshed && (id == "Stun" || id == "Staff_Censer_Mark")) DamageCenser.applied(status, now, amounts);
+        if (!refreshed && (id == "Scepter_Storm_Passive_Mark" || id == "Staff_Censer_Skill2_Slow")) storm.applied(status,now);
+        castigate.applied(status, id);
         if (DamageMarkers.relevant(id)) markers.note(status, id, now);
         else {
             onHit.applied(status, id, now);
@@ -165,6 +176,10 @@ class DamageFrames {
     }
 
     public function statusStacked(status:Dynamic, now:Float):Void {
+        if (G.field(status, "kind") == "Staff_Censer_Mark") {
+            DamageCenser.stacked(status, now, amounts);
+            return;
+        }
         // At cap the status is removed instead of refreshed. Verify the live
         // cap since the base and upgraded staff have different limits.
         if (G.field(status, "kind") != DamageMarkers.BOMB || G.field(status, "simulatingServer") == true) return;
@@ -185,6 +200,8 @@ class DamageFrames {
     // stop reason can arrive even if the client never plays that hit effect.
     public function statusStopped(status:Dynamic, reason:Dynamic, now:Float):Void {
         procs.removed(status);
+        castigate.stopped(status, reason, now);
+        if (G.field(status, "kind") == "Scepter_Storm_Passive_Mark") storm.stopped(status,reason,now);
         if (G.text(G.field(status, "kind")) != SPARK_MARK || G.text(reason) != "Consume"
             || G.field(status, "simulatingServer") == true) return;
         var target = G.uid(G.field(status, "owner"));
@@ -200,6 +217,7 @@ class DamageFrames {
     }
     public function statusRemoved(status:Dynamic):Void {
         procs.removed(status);
+        castigate.removed(status);
         sparkPayouts.remove(status);
     }
     function sparkEvidence(status:Dynamic, pair:String, now:Float):Void {
@@ -328,6 +346,14 @@ class DamageFrames {
             for (other in amounts) {
                 if (other.time > lastSlot + WINDOW) break;
                 if (other.pair != amount.pair || other.time < firstSlot - WINDOW) continue;
+                // A missing spell visual can leave only an early Blast for
+                // the next weapon hit. It cannot prove the earlier spell.
+                if (slots == 1 && other.storm == true && other.time > amount.time + WINDOW
+                    && DamageStorm.isBlast(chosen) && other.time - chosen.time < chosen.time - amount.time) {
+                    hit.unmatched = OVERLAP;
+                    hit.overlapExamples = chosen.id + ", later Storm Mark";
+                    return false;
+                }
                 var h = other.hit;
                 if (h.skillId == "" && h.attack == hit.attack && h.blocker == "" && h.amount > 0
                     && affinityRank(chosen, h) > 0 && (!h.bombStack || !markers.reserved(chosen.id, h.sourceId))) {
@@ -409,7 +435,7 @@ class DamageFrames {
     }
 
     public function flush(now:Float, boundary:Bool = false):Void {
-        if (boundary) { markers.clear(); onHit.clear(); collisions.reset(); }
+        if (boundary) { markers.clear(); onHit.clear(); collisions.reset(); storm.clear(); castigate.boundary(); }
         if (amounts.length == 0 && visualCount == 0 && !spark.pending() && !evidence.pending() && !procs.pending() && !targets.pending()) return;
         #if farever_perf var start=amounts.length==0?-1.:haxe.Timer.stamp(), comparisons=0; #end
         var ready = 0;
@@ -423,12 +449,22 @@ class DamageFrames {
                 var a = amounts[i];
                 if (a.hit == null) continue;
                 var group = visuals.get(a.pair);
-                // A late area prediction may precede the next packet.
+                // A consumed mark can precede all four Castigate bolts.
+                // Keep that opening packet while the later bolts mature.
+                if (DamageCastigate.opens(a) && group != null && ready < amounts.length) {
+                    for (j in ready...amounts.length) {
+                        if (amounts[j].time > a.time + WINDOW) break;
+                        if (amounts[j].pair == a.pair) { ready = i; break; }
+                    }
+                    if (ready == i) break;
+                }
+                // A predicted area or Storm Blast may precede the next packet.
                 // Give that packet a chance to contest it within the same
                 // bounded lookahead. Never increase the 120 ms match window.
                 if (group != null && group.length > 0 && a.hit.skillId == "" && a.hit.attack == false) {
                     var last = group[group.length - 1];
-                    if (last.area == true && last.areaRpc != true && last.time <= a.time + WINDOW
+                    if (((last.area == true && last.areaRpc != true) || DamageStorm.isBlast(last))
+                        && last.time <= a.time + WINDOW
                         && last.time - a.time > now - last.time && last.attack == false
                         && last.contested != true && affinityRank(last, a.hit) > 0) {
                         ready = i;
@@ -474,6 +510,16 @@ class DamageFrames {
         }
         if (spark.pending()) spark.resolve(amounts, ready, now);
         if (ready > 0) {
+            onHit.resolve(amounts, ready, visuals);
+            DamageCenser.resolve(amounts, ready, visuals);
+            if (!boundary || now >= amounts[ready-1].time + WINDOW) {
+                storm.resolve(amounts, ready, visuals);
+                castigate.resolve(amounts, ready, visuals, targets);
+            }
+            for (i in 0...ready) {
+                var h = amounts[i].hit;
+                if (h != null && h.sunlight && h.skillId == "") h.unmatched = "unconfirmed Sunlight target";
+            }
             procs.resolve(amounts, ready, visuals);
             DamageDebuffs.resolve(amounts, ready, visuals);
             if (targets.pending()) targets.resolve(amounts, ready, visuals, !boundary);

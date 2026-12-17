@@ -27,8 +27,8 @@ a Mage can receive a totem heal and a Spark Beam heal almost together. When
 the effects arrive in the opposite order, matching the first effect to the
 first result can swap the labels while leaving total HPS correct.
 
-The meter first checks the caster, recipient and any explicit skill ID. It pairs
-each visual with at most one result within **120 ms**. Two additional checks
+The meter first checks the caster, recipient and any explicit skill ID. It normally
+pairs each visual with at most one result within **120 ms**. Two additional checks
 can identify locally produced heals. Both require an existing exact result
 within **5 ms** of the trigger, using the original observation times.
 
@@ -71,6 +71,21 @@ in live combat. Groundswell Strike requires kill credit that a nearby death
 alone cannot establish. The Nightling support link also needs evidence about
 incoming damage and the other end of the link. Neither gets a script shortcut.
 
+### Delayed Priest self-heals
+
+The local visual for **Prayer: Life** or **Beacon of Hope** can precede the
+exact self-heal by more than 120 ms. Counting the visual estimate and the
+result separately inflates healing and can leave the result labeled Unknown.
+For these two waves only, the meter can pair a single estimate with an unnamed
+exact self-heal arriving up to **160 ms** later. Both must belong to the same
+local player and the same fights. The normal matching window gets priority.
+Another heal notification on the recipient, a competing trigger or an
+interrupted wait prevents the delayed match.
+
+The report keeps the exact amount and critical flag, the first observation's
+time and the evidence label **Delayed self-healing wave**. Existing logs stay
+unchanged.
+
 ### Overlaps, timing and saved logs
 
 - Each trigger can supply at most one label. Named results and results still
@@ -99,9 +114,10 @@ incoming damage and the other end of the link. Neither gets a script shortcut.
 
 ## Collection rules
 
-1. Take exact results when delivered. Pair one FX with one result by caster,
-   recipient and the 120 ms correlation window; compare skill IDs when both are available.
-   For overlapping heals from one caster on the same recipient, the packet has no shared event ID; the per-skill split may be ambiguous.
+1. Take exact results when delivered. Pair one visual with one result by caster
+   and recipient using the usual 120 ms window or the [delayed self-heal exception](#delayed-priest-self-heals).
+   Compare skill IDs when both are available. Overlapping heals from one caster
+   on the same recipient lack a shared event ID, so the per-skill split may be ambiguous.
    Equal-sized repeated casts/ticks are not deduplicated against one another.
 2. Capture the meter-owned fight destinations when evidence arrives. Delay
    archiving until its pending evidence settles. The healing queue retains

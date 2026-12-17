@@ -1,7 +1,10 @@
 import dpsmeter.Collector;
 import dpsmeter.CombatModel.DamageEvent;
+import dpsmeter.CombatModel.Fight;
+import dpsmeter.CombatModel.PlayerInfo;
 import dpsmeter.CombatTimeline;
 import dpsmeter.HealingCapture;
+import dpsmeter.HealingScope;
 import dpsmeter.MeterConfig;
 
 @:access(dpsmeter.Collector)
@@ -157,6 +160,66 @@ class HealingAttributionTest {
         }
     }
 
+    static function delayedWaves():Void {
+        // Isolated visual and result rows from a 1.12.5 Priest timeline.
+        for (mode in ["prayer","beacon","boundary","late","other","remote","ally","new fight",
+                "named","script","overlap","normal","reverse","force","pending","no estimate"]) {
+            var c = new HealingCapture(), rows = [];
+            c.onRecorded = e -> rows.push(e);
+            var f = new Fight(0.), other = new Fight(0.), session = new Fight(0.);
+            var info:PlayerInfo = {uid:"me", isMe:mode != "remote", name:"Local", className:"cleric",
+                weapon:null, classSkills:[], weaponSkills:[]};
+            var beacon = mode == "beacon";
+            var id = beacon ? "Priest_BeaconOfHope_Status" : mode == "other" ? "Unrelated" : "Priest_Prayer_Life";
+            var amount = beacon ? 485.894348144531 : 358.798004150391;
+            var target = mode == "ally" ? "ally" : "me";
+            var time = beacon ? 136.042315 : 31.347945;
+            var dt = beacon ? .132233 : mode == "boundary" ? .16 : mode == "late" ? .161 : .143537;
+            function observe(exact:Bool, t:Float, skill:String, value:Float):DamageEvent {
+                var e = HealingCapture.event(t,"me",target,skill,value);
+                e.critical = exact && beacon;
+                e.timeline = CombatTimeline.event("heal","me",target,skill);
+                e.timeline.time = t; e.timeline.seq = exact ? 2 : 1;
+                var scope = new HealingScope([session,exact && mode == "new fight" ? other : f],info,session);
+                c.heal(e,scope,skill,exact);
+                return e;
+            }
+            var estimate = mode == "no estimate" ? 0. : beacon ? 208.144683837891 : 311.;
+            var reverse = mode == "reverse";
+            var first = reverse ? observe(true,time,"",amount) : observe(false,time,id,estimate);
+            if (mode == "prayer") c.health("me",100.,300.,time+.05,new HealingScope([session,f],info,session));
+            c.flush(time+.121);
+            var second = reverse ? observe(false,time+dt,id,estimate) : observe(true,time+dt,mode == "named" ? "Native" : "",amount);
+            var result = reverse ? first : second, fx = reverse ? second : first;
+            if (mode == "script") c.attribution.note("me","me","Talent","Talent",time+dt,amount,"Talent");
+            if (mode == "overlap") observe(true,time+dt+.003,"",23.);
+            if (mode == "normal") observe(false,time+dt+.11,"Nearby",100.);
+            if (mode == "force") c.flush(time+.24,true);
+            if (mode == "pending") {
+                c.flush(time+.28,false,time+dt);
+                check(rows.length == 0,"Wait for delayed damage attribution");
+                c.attribution.note("me","me","Talent","Talent",time+dt,amount,"Talent");
+            }
+            c.flush(time+.6);
+            check(f.pendingHealing == 0 && other.pendingHealing == 0 && session.pendingHealing == 0,
+                "Release all scopes " + mode);
+            if (mode == "prayer" || mode == "beacon" || mode == "boundary") {
+                check(rows.length == 1 && rows[0] == result && result.skill == id && result.critical == beacon,
+                    "An isolated delayed self result replaces its estimate");
+                check(result.timeline.time == time && result.timeline.seq == 1 && result.time == time+dt
+                    && result.timeline.healingEvidence == "Delayed self-healing wave", "Keep first observation and exact packet");
+                check(f.players["me"].heal == amount && f.healingReceived.total("me") == amount
+                    && f.players["me"].healing.estimatedHits == 0 && session.players["me"].heal == amount,
+                    "One authoritative output, no estimate or duplicate recovery");
+            } else {
+                check(rows.length == (mode == "overlap" ? 3 : 2) && fx.estimatedHealing == true && result.skill != id,
+                    "Do not collapse separate events " + mode);
+                if (mode == "normal") check(result.skill == "Nearby", "A later, normal visual takes precedence");
+                if (mode == "pending" || mode == "script") check(result.skill == "Talent", "A script takes precedence");
+            }
+        }
+    }
+
     static function collector():Void {
         var c = new Collector(MeterConfig.defaults());
         var layer:Dynamic = {isRift:false}, flow = "Mage_Talent_FlowingVitality";
@@ -183,7 +246,7 @@ class HealingAttributionTest {
     }
 
     static function main():Void {
-        isolated(); overlap(); mixed(); repeated(); collector();
+        isolated(); overlap(); mixed(); repeated(); delayedWaves(); collector();
         Sys.println('Healing attribution: $checks checks passed');
     }
 }

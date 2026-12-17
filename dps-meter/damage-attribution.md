@@ -49,6 +49,17 @@ The general checks apply across classes and equipment. The narrower rules below 
 | [Spark Cube](src/dpsmeter/DamageSpark.hx) | The mark's consumption and visual share one payout. A unique, noncritical Raw hit within 5 ms that exactly matches the consumed stacks can identify the payout. The stack count never replaces the reported amount. The event can retain `SparkSurge_Mark` while the summary credits `SparkCube`. |
 | [Summons and parent skills](src/dpsmeter/NativeCasts.hx) | The meter follows [ownership and proxy links](src/dpsmeter/NativeHealing.hx) to credit the controlling player. Confirmed bee and imp attacks stay separate from the player's swing when checking on-hit triggers. Child effects can appear under the originating skill or item in the breakdown. |
 
+### Why Priest hits can overlap
+
+Castigate fires four bolts. The client can report two bolt hits together, then two Seal of Wrath hits and two Luminescent Cleave hits. Sunlight from those bolts can arrive among the next bolt's effects. Matching the nearest icon can assign the right number to the wrong skill.
+
+- [Castigate](src/dpsmeter/DamageCastigate.hx) checks for Luon Mark consumption, active Seal of Wrath and Ascendancy buffs, four bolts on the same enemy and one matching effect for each result. It accounts for Purging Strikes when active. It also needs an independent Cleave marker or a complete sequence of targeted steps. A conflicting step order, an extra effect or a missing effect rules out this shortcut. The order of immediate procs is inferred from observed volleys and could change with a game update.
+- [Priest talents](src/dpsmeter/DamageOnHit.hx) can identify individual hits even when a volley is incomplete. Ascendant Blame and Supremacy on the victim can identify Luminescent Cleave. A Purging Strikes refresh on the caster points to Sunlight, but leaves the victim unspecified. The meter checks for a corresponding Sunlight effect on that enemy before using the refresh.
+- [Luon Mark](src/dpsmeter/DamageCenser.hx) applied just after a hit can help separate Luon Shackles and Blinding Light from their triggered damage. A stun alone is insufficient. At two stacks, the meter also checks for the mark's own damage effect.
+- [Storm Mark](src/dpsmeter/DamageStorm.hx) consumption and replacement can separate Lightning Strike from Power-driven Current. When Luon Shackles triggers both marks, the meter checks for all three hits and their effects. A nearby slow field alone cannot establish a weapon hit.
+
+These checks use the original amounts, critical flags and times. They do not identify skills by damage size. Saved timelines omit the raw effects and targeted steps needed to repeat every check.
+
 ### When the evidence name differs from the skill
 
 **Attributed via** names the clue that identified the hit. For example, Bloodfeast can reveal which bleed dealt damage. The breakdown still credits that bleed.

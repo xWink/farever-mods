@@ -11,6 +11,12 @@ class HealingScope {
         this.fights = fights; this.info = info;
         for (f in fights) { f.pendingHealing++; if (f != session) combat = true; }
     }
+    public inline function local(uid:String):Bool return info != null && info.isMe && info.uid == uid;
+    public function sameFights(other:HealingScope):Bool {
+        if (fights.length == 0 || fights.length != other.fights.length) return false;
+        for (i in 0...fights.length) if (fights[i] != other.fights[i]) return false;
+        return true;
+    }
     public function finish(?event:DamageEvent):Void {
         for (f in fights) {
             if (event != null) {

@@ -296,7 +296,7 @@ class DpsMeterMod {
     }
     @:hlx.postfix(st.skill.Status.set_stacks)
     static function recordStatusStacks(instance:Dynamic, value:Int, result:Int):Int {
-        if (collector != null && config.enabled && (result == 10 || result == 15))
+        if (collector != null && config.enabled && (result == 2 || result == 10 || result == 15))
             try collector.frames.statusStacked(instance, haxe.Timer.stamp())
             catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Staff stack: " + Std.string(error)); }
         if (timeline != null) try timeline.statusChanged(instance, "status_stacks") catch (error:Dynamic) timeline.report(error);

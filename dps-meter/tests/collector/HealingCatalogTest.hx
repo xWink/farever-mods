@@ -18,6 +18,7 @@ class HealingCatalogTest {
         G.globals["weak:"+me.__uid] = me;
         G.globals["weak:"+ally.__uid] = ally;
         var skills = 0, steps = 0, heals = 0, self = 0, targeted = 0, callbacks = 0;
+        var waves = ["Priest_Prayer_Life","Priest_BeaconOfHope_Status"];
         var id = "", recipient = "", label = "";
         var producer = new HealingSteps((from,to,raw,origin,time,expected,evidence) -> {
             if (from != me.__uid || to != recipient || raw != id || origin != id || time != 1.
@@ -35,7 +36,16 @@ class HealingCatalogTest {
                 steps++;
                 var def = defs[i], effects = G.array(def.effects);
                 var hasHeal = Lambda.exists(effects, e -> e.effect == 1);
-                if (hasHeal) heals++;
+                if (hasHeal) {
+                    heals++;
+                    if (id == "Priest_Prayer_Life" || id == "Priest_BeaconOfHope_Status") {
+                        var area = def.props.area;
+                        if (!waves.remove(id) || effects.length != 1 || def.type != 4 || area == null
+                            || area.rangeScale == null || area.targetCooldown == null || area.targetCooldown.perArea != false
+                            || def.duration == null || def.duration <= 0 || area.targetCooldown.cd < def.duration)
+                            throw id + " no longer guarantees a single heal per wave recipient";
+                    }
+                }
                 // A newly conditional or more complex heal in this group
                 // should be reviewed before expanding the producer.
                 var direct = hasHeal && def.on == 13 && (def.type == 6 || def.type == 12)
@@ -54,7 +64,7 @@ class HealingCatalogTest {
                 }
             }
         }
-        if (self == 0 || targeted == 0 || heals == 0) throw "Missing expected healing definitions";
+        if (self == 0 || targeted == 0 || heals == 0 || waves.length != 0) throw "Missing expected healing definitions";
         Sys.println('$skills skills, $steps steps, $heals with healing effects');
         Sys.println('Synthetic immediate healing steps: $self self, $targeted targeted');
     }
