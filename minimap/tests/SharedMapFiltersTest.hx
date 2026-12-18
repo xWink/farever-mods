@@ -18,7 +18,7 @@ class SharedMapFiltersTest {
             showPlayers:false, showObelisks:false, showRespawnPoints:false, showSoulstoneCircles:false,
             hideVerticallyDistantMarkers:true, verticallyDistantThreshold:30., sparklingCompanionAlerts:true,
             riftAlerts:true, mainMapHiddenFilters:['ore:copper', 'npcs', 'enemies:mastered']};
-        var saves = 0, main = new MainMapFilters(() -> saves++), hud = new MainMapFilters();
+        var saves = 0, main = new MainMapFilters(() -> saves++), hud = new MainMapFilters(null, true);
         main.bind(c); hud.bind(c);
         eq(hud.minimapSettings().showOre, true, 'Saved main-map category wins over retired BMS toggle');
         eq(hud.minimapSettings().hideCopper, true, 'Saved main-map subtype applies to minimap');
@@ -47,6 +47,22 @@ class SharedMapFiltersTest {
             }
             bar.closePopup();
         }
+        var npcButton = bar.buttons.filter(b -> b.category.key == 'npcs')[0];
+        npcButton.object.onRightClick();
+        eq([for (item in npcButton.category.items) item.label].join(','),
+            'Regular NPCs,Quest NPCs,Obelisks,Respawns,Faction merchants,Stations', 'NPC popup options');
+        for (box in bar.boxes) box.object.onValueChange(box.key == 'obelisk');
+        hud.bind(c);
+        for (filters in [main, hud]) {
+            var settings = filters == main ? filters.settings() : filters.minimapSettings();
+            eq(settings.showObelisks, true, 'Obelisk-only selection keeps landmarks visible');
+            eq(settings.showRespawnPoints, false, 'Respawns can be hidden separately');
+            eq(settings.showNpcs, false, 'Obelisk-only selection skips NPC collection');
+            for (kind in minimap.NpcMarkers.KINDS)
+                eq(filters.accepts({kind:kind, x:0, y:0, z:0}), false, 'Obelisk-only excludes ' + kind);
+        }
+        for (box in bar.boxes) box.object.onValueChange(true);
+        bar.closePopup();
         main.setEnabled('enemies', 'regular', false); hud.bind(c);
         eq(hud.accepts({kind:'enemy', x:0, y:0, z:0}), false, 'Minimap uses shared regular-enemy subtype');
         eq(hud.accepts({kind:'boss', x:0, y:0, z:0}), true, 'Bosses retain their own subtype');

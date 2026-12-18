@@ -14,8 +14,9 @@ class MainMapFilters {
         category("activities", "Activities", "activity", ["activity", "ascension", "dungeon", "rifts", "soulstone", "completed"],
             ["Activities", "Ascensions", "Dungeons", "Rifts", "Soulstones", "Completed activities"]),
         category("players", "Players", "player", ["regular", "party", "friends"], ["Players", "Party members", "Friends"]),
-        category("npcs", "NPCs", "npc", ["obelisk", "respawn", "factionMerchant", "station"],
-            ["Obelisks", "Respawns", "Faction merchants", "Stations"]),
+        // Keep retired per-icon exclusions (npc, bank, quest) separate from the new groups.
+        category("npcs", "NPCs", "npc", ["regular", "questNpc", "obelisk", "respawn", "factionMerchant", "station"],
+            ["Regular NPCs", "Quest NPCs", "Obelisks", "Respawns", "Faction merchants", "Stations"]),
         // New keys keep retired chest/vaultChest/recipeChest exclusions from
         // silently hiding markers when these controls become available again.
         category("chests", "Chests", "chest", ["regular", "recipe", "vault"],
@@ -127,7 +128,10 @@ class MainMapFilters {
         config.showSoulstoneCircles = enabled("activities") && enabled("activities", "soulstone");
         config.showOre = enabled("ore"); config.showPlants = enabled("plants");
         config.showEnemies = enabled("enemies"); config.showCompanions = enabled("companions");
-        config.showActivities = enabled("activities"); config.showNpcs = enabled("npcs");
+        config.showActivities = enabled("activities");
+        // Obelisks and respawns have separate collectors. Skip NPC work when only those are visible.
+        config.showNpcs = enabled("npcs") && (enabled("npcs", "regular") || enabled("npcs", "questNpc")
+            || enabled("npcs", "factionMerchant") || enabled("npcs", "station"));
         // Retired subfilter keys in older configs must not hide
         // markers after their controls have been removed.
         config.showChests = enabled("chests"); config.showSecretOrbs = enabled("secretOrbs");
@@ -155,6 +159,9 @@ class MainMapFilters {
         case "companion": enabled("companions", point.sparkling == true ? "sparkling" : "regular");
         case "activity", "ascension", "dungeon", "soulstone": enabled("activities") && enabled("activities", point.kind);
         case "inactiveRift", "nextRift", "upcomingRift", "riftPortal": enabled("activities") && enabled("activities", "rifts");
+        // The marker kind reflects current quest progress for both live and distant NPCs.
+        case "npc", "bank": enabled("npcs") && enabled("npcs", "regular");
+        case "quest": enabled("npcs") && enabled("npcs", "questNpc");
         case "obelisk", "respawn": enabled("npcs") && enabled("npcs", point.kind);
         case "demon", "pilgrim", "glory": enabled("npcs") && enabled("npcs", "factionMerchant");
         case "craft", "upgrade", "recycler", "infusion", "soulWell": enabled("npcs") && enabled("npcs", "station");

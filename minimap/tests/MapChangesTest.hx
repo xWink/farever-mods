@@ -128,6 +128,8 @@ class MapChangesTest {
             {category:'activities', key:'dungeon', kinds:['dungeon']},
             {category:'activities', key:'rifts', kinds:['inactiveRift','nextRift','upcomingRift','riftPortal']},
             {category:'activities', key:'soulstone', kinds:['soulstone']},
+            {category:'npcs', key:'regular', kinds:['npc','bank']},
+            {category:'npcs', key:'questNpc', kinds:['quest']},
             {category:'npcs', key:'obelisk', kinds:['obelisk']},
             {category:'npcs', key:'respawn', kinds:['respawn']},
             {category:'npcs', key:'factionMerchant', kinds:['pilgrim','demon','glory']},
@@ -143,8 +145,9 @@ class MapChangesTest {
                 eq(hud.accepts(point(kind)), true, 'Unlinked minimap preserves ' + kind);
                 eq(restored.accepts(point(kind)), false, 'Saved subtype restores ' + kind);
             }
-            eq(main.accepts(point('quest')), true, 'Service filters retain quest NPCs');
-            eq(main.accepts(point('bank')), true, 'Service filters retain guild merchant');
+            eq(main.accepts(point('quest')), group.key != 'questNpc', 'Only Quest NPCs controls quest markers');
+            eq(main.accepts(point('bank')), group.key != 'regular', 'Regular NPCs includes guild merchants');
+            eq(main.accepts(point('obelisk')), group.key != 'obelisk', 'Obelisks have an independent checkbox');
             main.setEnabled(group.category, group.key, true);
         }
 
@@ -183,10 +186,30 @@ class MapChangesTest {
                     eq(G.tileDraws.filter(t -> t.source == 'native'+state).length > 0, true, 'Quest marker uses a cached native atlas image');
                 }
             }
+            for (hidden in ['regular', 'questNpc']) {
+                view.filters.setEnabled('npcs', hidden, false);
+                for (state in [3, 4, 1]) {
+                    progress.questState = state; view.markers.nextRefresh = 0;
+                    view.update(window, config);
+                    var visible = view.markers.points.filter(p -> p.kind == 'quest' || p.kind == 'npc');
+                    var expected = state == 4 ? 'regular' : 'questNpc';
+                    eq(visible.length, hidden == expected ? 0 : 1, 'Quest progress updates the filter for loaded=' + loaded + ' state=' + state);
+                    eq(view.markers.points.filter(p -> p.kind == 'obelisk').length, 1, 'NPC filters leave obelisks visible');
+                }
+                view.filters.setEnabled('npcs', hidden, true);
+            }
         }
         view.filters.setEnabled('activities', null, false);
         view.update(window, config);
         eq(view.markers.points.filter(p -> p.kind == 'dungeon').length, 0, 'Activities toggle hides dungeon marker');
+        for (key in ['regular', 'questNpc', 'respawn', 'station', 'factionMerchant'])
+            view.filters.setEnabled('npcs', key, false);
+        view.update(window, config);
+        eq(BigMapTest.kinds(view), 'obelisk', 'Obelisks remain visible with every other NPC subtype hidden');
+        view.filters.setEnabled('npcs', 'obelisk', false);
+        view.update(window, config);
+        eq(BigMapTest.kinds(view), '', 'Obelisks can also be hidden independently');
+        view.filters.setEnabled('npcs', 'obelisk', true);
         var event:Dynamic = {button:0,propagate:true};
         view.bonusDungeon.input.onClick(event);
         eq(window.scrolledTo.x, 300., 'Bonus card pans to dungeon world X even with hidden marker');
