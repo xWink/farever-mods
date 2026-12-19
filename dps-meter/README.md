@@ -12,7 +12,17 @@ A native party damage/healing meter with fight history, detailed reports, and Fa
 - Detailed reports with graphs, a continuously scrolling event list with a scrollbar, and event filters including source and target. Selecting a graph applies matching event filters, which remain individually editable. Click the graph to jump to that time, or expand an event for its details. Buff/debuff graphs show each target's uptime percentage over the full fight, counting overlapping instances only once.
 - Party Ready Check with a countdown and optional audio. The leader can type `rc`; players respond with `r` or `nr`, or use the popup buttons. Use `cancelrc` to cancel.
 
-The local meter records outgoing damage from your hero and units you control. Seeing an ally's hit effect alone does not supply their damage amount. **Damage dealt** initially selects **You**. Select another source or **All sources** to see other players' hits when the report contains them. Older logs may lack some event details.
+The local meter records outgoing damage from your hero and units you control. Seeing an ally's hit effect alone does not supply their damage amount; allies' numbers appear when you both [share damage](#sharing-damage-with-your-party). **Damage dealt** initially selects **You**. Select another source or **All sources** to see other players' hits when the report contains them. Older logs may lack some event details.
+
+## Sharing damage with your party
+
+The game sends each client only its own damage numbers. Turn on **Share damage with party** in the mod's settings (off by default) and your meter sends your hits to party members, and adds theirs to your meter during the fight. Everyone who wants to share or see numbers needs this version with the setting on. Members without it still show no damage.
+
+- Messages travel through Steam, between the party members' own games. There is no server and nothing to configure, and you don't need to be Steam friends. They only use Valve's relays, so members don't see each other's IP address.
+- Only your current party is contacted. In a rift, players outside your party are not.
+- What is sent: each hit's amount, skill, damage type, critical flag and target. Healing is not shared, because the game still sends it to everyone.
+- Shared hits count in the live meter, skill breakdowns and fight history. They do not appear in the detailed report's event list.
+- Fights that include shared damage stay local and are never uploaded to Fareverly.
 
 ## Why some damage is Unknown
 

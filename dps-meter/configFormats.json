@@ -16,6 +16,7 @@
     {"key": "transparency", "type": "slider", "label": "Transparency", "min": 0, "max": 100, "step": 1},
     {"key": "toggleHotkey", "type": "keybinding", "modifiers": true, "label": "Show or hide meter hotkey"},
     {"key": "unlockHotkey", "type": "keybinding", "modifiers": true, "label": "Lock or unlock window hotkey", "tooltip": {"enabled": true, "tooltipText": "Enable or disable movement of DPS Meter and Fight History window"}},
+    {"key": "sharePartyDamage", "type": "checkbox", "label": "Share damage with party", "tooltip": {"enabled": true, "tooltipText": "The game only sends you your own damage numbers. Sends your hits through Steam to party members who also enable this, and shows theirs in your meter. Fights with shared damage are not uploaded to Fareverly."}},
     {"type": "title", "label": "Combat History"},
     {"key": "detailedCombatLogs", "type": "checkbox", "label": "Record detailed combat history", "tooltip": {"enabled": true, "tooltipText": "Records your skills, hits, defensive actions, procs, healing, shields and status changes in a timestamped timeline. Adds local detailed report files. Ordinary passive health regeneration is excluded."}},
     {"key": "historyHotkey", "type": "keybinding", "modifiers": true, "label": "Open or close history hotkey"},

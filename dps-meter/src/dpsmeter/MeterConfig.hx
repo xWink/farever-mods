@@ -16,6 +16,7 @@ typedef MeterSettings = {
     var hideDelay:Int;
     var showRiftRecaps:Bool;
     var detailedCombatLogs:Bool;
+    var sharePartyDamage:Bool;
     var readyCheckEnabled:Bool;
     // Retain the persisted key for the two existing sound effects.
     var disableCountdownAudio:Bool;
@@ -58,6 +59,7 @@ class MeterConfig {
         hideDelay: 3,
         showRiftRecaps: true,
         detailedCombatLogs: true,
+        sharePartyDamage: false,
         readyCheckEnabled: true,
         disableCountdownAudio: false,
         disableCountdownVoiceover: false,
