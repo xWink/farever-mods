@@ -1,7 +1,7 @@
 {
-  "project": "dps-meter",
-  "version": "1.12.6",
-  "commit": "3a7c669d7a504a2ae1df9b26d8ac03116d0322f7",
-  "notes": "Reduced unknown damage for some priest builds",
+  "project": "minimap",
+  "version": "2.5.0",
+  "commit": "22142beb63dd69e3b0ef7357a31b60e8c972a2bb",
+  "notes": "Added separate sub-filter for quest NPCs",
   "dry_run": false
 }
