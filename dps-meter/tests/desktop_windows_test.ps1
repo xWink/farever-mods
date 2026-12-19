@@ -18,6 +18,9 @@ public static class DesktopTest {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int WriteCredential(byte[] path, int pathLength, byte[] content, int length);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int PlayAudio(byte[] bytes, int length, int rate, int channels, double volume);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int UpdateAudio(double volume);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int ShareSend(int account, byte[] bytes, int length);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int ShareReceive(byte[] buffer, int capacity, byte[] sender);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int ShareClose(int account);
     public static Delegate Bind(IntPtr module, string name, string expected, Type type) {
         IntPtr address = GetProcAddress(module, name);
         if (address == IntPtr.Zero) throw new Exception("Missing export: " + name);
@@ -61,6 +64,17 @@ foreach ($badUrl in @('https://example.invalid/', 'https://fareverly.com.evil/an
     if ($openUrl.Invoke($urlBytes, $urlBytes.Length) -ne 87) { throw 'Unsafe browser URL accepted' }
 }
 # Offline checks: no Steam requests or production combat reports.
+$shareOpen = [DesktopTest]::Bind($module, 'hlp_share_open', 'P_i', [DesktopTest+AudioAction])
+$shareSend = [DesktopTest]::Bind($module, 'hlp_share_send', 'PiBi_i', [DesktopTest+ShareSend])
+$shareReceive = [DesktopTest]::Bind($module, 'hlp_share_receive', 'PBiB_i', [DesktopTest+ShareReceive])
+$shareClose = [DesktopTest]::Bind($module, 'hlp_share_close', 'Pi_i', [DesktopTest+ShareClose])
+if ($shareOpen.Invoke() -ne 126) { throw 'Party sharing opened without Steam' } # ERROR_MOD_NOT_FOUND
+[byte[]]$packet = New-Object byte[] 16
+[byte[]]$packetSender = New-Object byte[] 4
+if ($shareSend.Invoke(1, $packet, 16) -ne 0 -or $shareReceive.Invoke($packet, 16, $packetSender) -ne 0 -or $shareClose.Invoke(1) -ne 0) {
+    throw 'Party sharing is not inert without Steam'
+}
+Write-Output 'Party sharing: signatures and no-Steam behavior passed'
 $random = [DesktopTest]::Bind($module, 'hlp_secure_random', 'PBi_i', [DesktopTest+PathAction])
 $writeCredential = [DesktopTest]::Bind($module, 'hlp_write_credential', 'PBiBi_i', [DesktopTest+WriteCredential])
 [byte[]]$entropyA = New-Object byte[] 32

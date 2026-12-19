@@ -95,6 +95,7 @@ class DpsMeterMod {
         if (fareverlyAccount != null) fareverlyAccount.disconnect();
         if (historyView != null) historyView.dispose();
         if (readyCheck != null) readyCheck.dispose();
+        if (collector != null) collector.share.stop();
         // A later GameApp (for example after reconnecting) starts a new worker.
         writer = new RunWriter();
         collector = null; timeline = null;
@@ -387,7 +388,7 @@ class DpsMeterMod {
             if (config.enabled) collector.update(instance, now);
             else {
                 collector.frames.clear(); collector.interruptRecording(); collector.healingCapture.flush(now, true);
-                collector.resetHealingEvidence();
+                collector.resetHealingEvidence(); collector.share.stop();
                 timeline.update(G.field(instance, "hero"), now);
             }
             flushFights();

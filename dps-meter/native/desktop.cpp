@@ -33,6 +33,7 @@ static bool path_from_utf8(const char *bytes, int length, std::wstring &path) {
 
 #include "fareverly_account.h"
 #include "fareverly_browser.h"
+#include "party_share.h"
 
 static int open_folder(const char *bytes, int length) {
     std::wstring path;
@@ -150,4 +151,8 @@ EXPORT void *hlp_dispose_audio(const char **signature) { *signature = "P_i"; ret
 
 EXPORT void *hlp_secure_random(const char **signature) { *signature = "PBi_i"; return reinterpret_cast<void *>(&secure_random); }
 EXPORT void *hlp_write_credential(const char **signature) { *signature = "PBiBi_i"; return reinterpret_cast<void *>(&write_credential); }
+EXPORT void *hlp_share_open(const char **signature) { *signature = "P_i"; return reinterpret_cast<void *>(&share_open); }
+EXPORT void *hlp_share_send(const char **signature) { *signature = "PiBi_i"; return reinterpret_cast<void *>(&share_send); }
+EXPORT void *hlp_share_receive(const char **signature) { *signature = "PBiB_i"; return reinterpret_cast<void *>(&share_receive); }
+EXPORT void *hlp_share_close(const char **signature) { *signature = "Pi_i"; return reinterpret_cast<void *>(&share_close); }
 EXPORT void *hlp_open_url(const char **signature) { *signature = "PBi_i"; return reinterpret_cast<void *>(&open_fareverly_url); }

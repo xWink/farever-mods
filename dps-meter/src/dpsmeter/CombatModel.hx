@@ -16,7 +16,7 @@ typedef DamageEvent = {
     target:String, bossKind:String, bossFlags:Int, bossLevel:Int, bossFoeId:Int, ?bossName:String, ?summoned:Bool,
     ?damageType:String, ?affinity:String, ?targetDummy:Bool,
     ?coverage:EncounterCoverage.CoverageEvidence,
-    ?activation:Int, ?targetDied:Bool,
+    ?activation:Int, ?targetDied:Bool, ?shared:Bool,
     ?estimatedHealing:Bool, ?unknownHealing:Bool, ?unknownHealingCrit:Bool, ?unattributedHealing:Bool,
     ?timeline:CombatTimeline.TimelineEvent
 };
@@ -171,6 +171,8 @@ class Fight {
     /** Positive capture evidence; absent/legacy recordings never qualify. */
     public var recordingComplete:Bool = false;
     var recordingChecked:Bool = false;
+    /** Includes hits reported by party members' own meters, see PartyShare. */
+    public var partyShared:Bool = false;
     /** Transient reconciliation holds; never written into a history file. */
     public var pendingHealing:Int = 0;
     public var defeated:Bool = false;
@@ -217,10 +219,11 @@ class Fight {
         if (!players.exists(e.source)) players[e.source] = new PlayerStats(info);
         players[e.source].add(e, info);
         if (e.effect == 1) healingReceived.add(e);
+        if (e.shared == true) partyShared = true;
         if (e.effect != 1 && e.targetDummy == true) targetDummy = true;
         if (e.effect != 1 && e.target != "") targets[e.target] = true;
         if (e.effect != 1 && (e.kill || e.targetDied == true) && e.target != "") killedTargets[e.target] = true;
-        last = e.time;
+        last = Math.max(last, e.time); // Shared hits arrive late.
     }
     public function recordCast(info:PlayerInfo, skill:String, serial:Int):Void {
         if (!players.exists(info.uid)) players[info.uid] = new PlayerStats(info);
@@ -265,6 +268,7 @@ class Fight {
         result.dpsMeterVersion = dpsMeterVersion;
         result.startedAt = startedAt;
         result.recordingComplete = recordingComplete; result.recordingChecked = recordingChecked;
+        result.partyShared = partyShared;
         result.last = last; result.closed = closed; result.defeated = defeated;
         result.outcome = outcome; result.killedTargets = killedTargets.copy();
         result.isBoss = isBoss; result.phase = phase;
@@ -345,6 +349,13 @@ class CombatModel {
     // Damage and the replicated combat entry can arrive in either order.
     // Buffer opening hits without running a clock before combat is confirmed.
     static inline var ENTRY_DAMAGE_SECONDS:Float = 0.5;
+    /** Long enough for a party member's killing blow to arrive after the death. */
+    static inline var DEATH_SECONDS:Float = 5;
+    /** Keep a finished fight open this much longer for hits still on their way
+        from party members. Zero unless somebody is sharing. */
+    public var shareDelay:Float = 0;
+    /** Last time the party was still in combat that is shown but never recorded. */
+    var prologueUntil:Float = Math.NEGATIVE_INFINITY;
     public var profiles:Map<String, PlayerInfo> = [];
     public var party:Map<String, Bool> = [];
     public var me:String = "";
@@ -405,13 +416,14 @@ class CombatModel {
         lastKillSource = ""; lastKillAmount = -1; difficulty = -1; activityId = "";
         activityCategory = "Other";
         dungeonBoss = null;
-        lastKillTarget = ""; lastKillTime = -1;
+        lastKillTarget = ""; lastKillTime = -1; prologueUntil = Math.NEGATIVE_INFINITY;
         inCombat = false; awaitingExitState = false; pendingFight = null;
         clearPhrixes();
         // Completed reports and recaps remain queued across character/zone changes.
     }
     public function update(now:Float, localInCombat:Bool, partyInCombat:Bool = false):Void {
-        for (uid => at in recentDeaths) if (now - at > ENTRY_DAMAGE_SECONDS) recentDeaths.remove(uid);
+        for (uid => at in recentDeaths) if (now - at > DEATH_SECONDS) recentDeaths.remove(uid);
+        if (inPrologue()) prologueUntil = now;
         // Poll the local hero as a backup for native entry/exit callbacks.
         // A native exit runs before the game's flag is stored. A stale true
         // must not undo that exit; first observe false, or a new native entry.
@@ -421,7 +433,7 @@ class CombatModel {
         } else if (!inCombat && !awaitingExitState) onCombatEnter(me, now);
         if (rift != null) {
             rift.updateWarmup(now, inCombat || partyInCombat);
-            rift.drain(now, completed, recaps, false, history, recapHistory);
+            rift.drain(now - shareDelay, completed, recaps, false, history, recapHistory);
             return;
         }
         // A dead/revivable local hero may already have left combat while the
@@ -430,7 +442,7 @@ class CombatModel {
         updatePhrixesHeroic(now);
         if (!inCombat && !partyInCombat && current != null && phrixesUid == "" && !heroicPhrixesFight(current)) finishCurrent(now);
         expirePendingFight(now);
-        drainHistory(now);
+        drainHistory(now - shareDelay);
         if (boss != null && (phrixesUid == "" || boss.bossUid != phrixesUid) && now - boss.last > 8) {
             boss.closed = now; lastBoss = boss; boss = null;
         }
@@ -580,6 +592,8 @@ class CombatModel {
     }
     public function startRiftGates():Void { if (rift != null) rift.startGates(); }
     public function waitingForRiftGates():Bool return rift != null && rift.waitingForGates();
+    /** A rift's countdown, or Phrixes' first phase. */
+    function inPrologue():Bool return waitingForRiftGates() || (rift == null && phrixesUid != "" && phrixesPhase < 2);
     function finishPendingFight():Void {
         if (hasLocalKill(pendingFight)) {
             lastCombat = pendingFight;
@@ -764,6 +778,27 @@ class CombatModel {
         if (rift == null && !intro && boss != null && inCombat && (member || boss.participants.exists(source)))
             fights.push(boss);
         return fights.length == 0 ? null : new HealingScope(fights, info, session);
+    }
+    /** A hit reported by that party member's own meter. It arrives up to about
+        a second late, so a fight that just ended must still receive it without
+        its clock restarting, and it must not open the next one. */
+    public function recordShared(e:DamageEvent):Void {
+        var info = profiles[e.source];
+        if (info == null || e.source == me || !party.exists(e.source)) return;
+        // Its late hits must not open the recorded fight that follows.
+        if (e.time <= prologueUntil && !inPrologue()) { session.add(e, info); return; }
+        // The death can be observed here before the hits that caused it.
+        if (recentDeaths.exists(e.target)) e.targetDied = true;
+        if (rift != null) {
+            if (rift.recordLate(e, info)) { session.add(e, info); return; }
+        } else if (lastCombat != null && lastCombat.closed > 0 && e.time >= lastCombat.start
+            && e.time <= lastCombat.closed + (current == null && !inCombat ? ENTRY_DAMAGE_SECONDS : 0)) {
+            var end = lastCombat.last;
+            addToFight(lastCombat, e, info); lastCombat.last = end;
+            session.add(e, info);
+            return;
+        }
+        record(e);
     }
     public function record(e:DamageEvent):Void {
         if (!Math.isFinite(e.amount) || e.amount <= 0 || e.source == "" || e.source == "0") return;

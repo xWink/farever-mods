@@ -153,6 +153,18 @@ class RiftTracker {
         }
     }
 
+    /** A party member's shared hit that landed in a phase which has ended since. */
+    public function recordLate(e:DamageEvent, info:PlayerInfo):Bool {
+        for (index in 0...2) {
+            var fight = fights[index];
+            if (fight == null || ended[index] < 0 || e.time < fight.start || e.time > ended[index]) continue;
+            var end = fight.last;
+            fight.add(e, info); fight.last = end;
+            return true;
+        }
+        return false;
+    }
+
     public function healingFight():Null<Fight> {
         return waitingForGates() ? warmup : current;
     }

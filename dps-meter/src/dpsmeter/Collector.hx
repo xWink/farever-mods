@@ -11,6 +11,7 @@ class Collector {
     public final frames:DamageFrames;
     public final healingSteps:HealingSteps;
     public final healingScripts:HealingScripts;
+    public final share:PartyShare;
     var config:MeterSettings;
     var hero:Dynamic;
     var layer:Dynamic;
@@ -36,10 +37,13 @@ class Collector {
     // activation may play multiple steps (e.g. a pair of Unstable Bomblets).
     // Group only near-simultaneous steps; never estimate casts from hit count.
     static inline var PROC_BURST:Float = 0.15;
+    /** Skill matching, batching and the network delay a party member's last hits. */
+    static inline var SHARE_DELAY:Float = 1.5;
     var recentProcSteps:Map<String, Float> = [];
     var recentProcStatuses:Map<String, Float> = [];
-    public function new(config:MeterSettings, ?timeline:NativeTimeline) {
+    public function new(config:MeterSettings, ?timeline:NativeTimeline, ?transport:DesktopShare.ShareTransport) {
         this.config = config;
+        share = new PartyShare(transport == null ? new DesktopShare() : transport, sharedDamage);
         healingSteps = new HealingSteps(noteHealing);
         healingScripts = new HealingScripts(noteHealing);
         frames = new DamageFrames((target, hit, now) -> {
@@ -67,6 +71,9 @@ class Collector {
         var nextLayer = G.field(nextHero, "layer");
         var changed = hero != nextHero || layer != nextLayer;
         frames.flush(now, changed);
+        // Before a zone change finishes the old fight: send and collect its last hits.
+        try share.update(now) catch (error:Dynamic) { if (config.debug) trace("[DPS Meter] Party sharing: " + Std.string(error)); }
+        model.shareDelay = share.active(now) ? SHARE_DELAY : 0;
         if (changed) {
             frames.clear();
             resetHealingEvidence();
@@ -117,6 +124,7 @@ class Collector {
             var names = [for (s in config.group.split(",")) StringTools.trim(s).toLowerCase()];
             for (p in model.profiles) if (names.indexOf(p.name.toLowerCase()) >= 0) model.party[p.uid] = true;
         }
+        refreshShare(player, group, now);
         var layerConfig = G.field(layer, "config");
         model.difficulty = G.integer(G.field(layerConfig, "difficulty"), -1);
         model.activityId = G.text(G.field(layerConfig, "activityID"));
@@ -148,6 +156,40 @@ class Collector {
                 model.difficulty = G.integer(G.field(lobby, "difficulty"), -1);
             }
         }
+    }
+    /** Party members only, even when a rift fills the meter with other players. */
+    function refreshShare(player:Dynamic, group:Dynamic, now:Float):Void {
+        if (!config.sharePartyDamage) { share.stop(); return; }
+        var members:Array<PartyShare.ShareMember> = [];
+        if (group != null) for (p in G.array(G.field(group, "players"), true)) {
+            if (p == player || G.field(p, "isMe") == true || G.field(p, "removed") == true) continue;
+            var h = G.field(p, "hero");
+            var near = h != null && G.field(h, "layer") == layer && G.field(h, "removed") != true;
+            members.push({account: PartyShare.account(G.text(G.field(p, "uid"))), uid: near ? G.uid(h) : ""});
+        }
+        share.members(members, now);
+    }
+    function sharedDamage(e:DamageEvent):Void {
+        if (!config.enabled || hero == null) return;
+        if (G.field(layer, "isRift") == true) { model.enableRift(); refreshRiftGates(); }
+        else if (e.bossKind == "Phrixes" && e.summoned != true) {
+            // Follow the boss's phases even when only a party member has hit it.
+            if (phrixes == null) phrixes = dungeonUnit("Phrixes", null);
+            refreshPhrixes(e.time, true);
+        }
+        if ((e.bossFlags & 0x38) != 0) {
+            // Names are localized, so use this client's. Own hits may have
+            // supplied a phase-aware one already.
+            var fight = model.displayedFight();
+            e.bossName = fight != null && fight.bossKind == e.bossKind && fight.bossName != ""
+                ? fight.bossName : unitName(e.bossKind);
+        }
+        model.recordShared(e);
+    }
+    static function unitName(kind:String):String {
+        var byId = G.field(G.current("Data", "unit"), "byId");
+        var inf = byId == null ? null : G.call("haxe.ds.StringMap", "get", byId, [kind]);
+        return inf == null ? "" : G.text(G.staticCall("HText", "unit", [inf, null]));
     }
     public function skillUse(skill:Dynamic, sourceContext:Dynamic):Void {
         if (!config.enabled || hero == null || skill == null || sourceContext != null
@@ -336,11 +378,7 @@ class Collector {
                 chakram = dungeonUnit("Phrixes", chakram);
                 nightGod = dungeonUnit("Phrixes_NightGod", nightGod);
                 var name = chakram == null ? "" : G.text(G.call("ent.Unit", "getName", chakram));
-                if (name == "") {
-                    var byId = G.field(G.current("Data", "unit"), "byId");
-                    var inf = byId == null ? null : G.call("haxe.ds.StringMap", "get", byId, ["Phrixes"]);
-                    if (inf != null) name = G.text(G.staticCall("HText", "unit", [inf, null]));
-                }
+                if (name == "") name = unitName("Phrixes");
                 var phase = G.integer(G.field(chakram, "phase"));
                 model.setDungeonBoss({kind:"Phrixes", name:name == "" ? "Phrixes" : name, uid:G.uid(chakram),
                     level:G.integer(G.field(chakram, "_level")), foeId:G.integer(G.field(chakram, "foeId")),
@@ -367,11 +405,7 @@ class Collector {
         queenslayer = heroic ? dungeonUnit("Queenslayer", queenslayer) : null;
         var name = "";
         if (cleodora != null) name = G.text(G.call("ent.Unit", "getName", cleodora));
-        else {
-            var byId = G.field(G.current("Data", "unit"), "byId");
-            var inf = byId == null ? null : G.call("haxe.ds.StringMap", "get", byId, ["Cleodora"]);
-            if (inf != null) name = G.text(G.staticCall("HText", "unit", [inf, null]));
-        }
+        else name = unitName("Cleodora");
         // Heroic continues after Queenslayer kills Honeyzabeth. Her death and
         // KillBoss goal are only a transition into the final fight.
         // Death/removal during a wipe is not evidence of a Heroic win. The
@@ -607,7 +641,7 @@ class Collector {
             try bossName = G.text(G.call("ent.Unit", "getName", target)) catch (_:Dynamic) {}
             if (bossName == "") bossName = kind;
         }
-        model.record({time: now, source: uid, amount: damage.amount,
+        var event:DamageEvent = {time: now, source: uid, amount: damage.amount,
             critical: damage.critical, kill: false, effect: 0, skill: skillId,
             damageType: damage.damageType, affinity: damage.affinity,
             activation: model.activation(uid, skillId),
@@ -615,7 +649,9 @@ class Collector {
             target: G.uid(target), bossKind: kind, bossName: bossName, bossFlags: bossFlags,
             targetDummy: NativeCombatMetadata.isTargetDummy(inf),
             summoned: G.field(target, "summonOwner") != null,
-            bossLevel: G.integer(G.field(target, "_level")), bossFoeId: G.integer(G.field(target, "foeId"))});
+            bossLevel: G.integer(G.field(target, "_level")), bossFoeId: G.integer(G.field(target, "foeId"))};
+        model.record(event);
+        if (uid == model.me) share.hit(event);
     }
     public function profile(h:Dynamic):Null<PlayerInfo> {
         var name = G.text(G.field(h, "name"));
