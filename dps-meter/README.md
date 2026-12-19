@@ -12,7 +12,9 @@ A native party damage/healing meter with fight history, detailed reports, and Fa
 - Detailed reports with graphs, a continuously scrolling event list with a scrollbar, and event filters including source and target. Selecting a graph applies matching event filters, which remain individually editable. Click the graph to jump to that time, or expand an event for its details. Buff/debuff graphs show each target's uptime percentage over the full fight, counting overlapping instances only once.
 - Party Ready Check with a countdown and optional audio. The leader can type `rc`; players respond with `r` or `nr`, or use the popup buttons. Use `cancelrc` to cancel.
 
-The local meter records outgoing damage from your hero and units you control. Seeing an ally's hit effect alone does not supply their damage amount. **Damage dealt** initially selects **You**. Select another source or **All sources** to see other players' hits when the report contains them. Older logs may lack some event details.
+The local meter records outgoing damage from your hero and units you control. Seeing an ally's hit effect alone does not supply their damage amount. Party damage in boss encounters and rifts is estimated, as described below. **Damage dealt** initially selects **You**. Select another source or **All sources** to see other players' hits when the report contains them. Older logs may lack some event details.
+
+On the December client, hit effects identify the attacker and skill. Your own damage is exact. The client no longer receives other players' amounts, so during boss encounters and rifts (gates included) the meter estimates them from enemy HP losses and each player's hit effects. The group's total is reliable; the split between players is an estimate that improves over the first seconds of a fight. Fights containing estimates stay local and are never uploaded.
 
 ## Why some damage is Unknown
 
