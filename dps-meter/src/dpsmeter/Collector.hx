@@ -9,6 +9,9 @@ class Collector {
     public var model:CombatModel;
     public var timeline:NativeTimeline;
     public final frames:DamageFrames;
+    /** Party damage reconstructed from enemy HP during boss encounters and rifts. */
+    public final allyDamage:AllyDamage = new AllyDamage();
+    var targetMetas:Map<String, Dynamic> = [];
     public final healingSteps:HealingSteps;
     public final healingScripts:HealingScripts;
     var config:MeterSettings;
@@ -27,6 +30,8 @@ class Collector {
     var queenslayer:Dynamic;
     var honeyzabethTransition:Bool = false;
     var riftWait:Dynamic;
+    var riftBossSpawned:Bool = false;
+    var riftBossDefeated:Bool = false;
     var coverage = new NativeEncounterCoverage();
     var appliedStatuses:Map<String, Bool> = [];
     var countedSummons:Map<String, Bool> = [];
@@ -48,6 +53,8 @@ class Collector {
             if (timeline != null) try timeline.damage(target, hit, now) catch (error:Dynamic) timeline.report(error);
             if (!hit.incomingOnly) try damage(target, hit, now) catch (_:Dynamic) interruptRecording();
         }, (target, now) -> {
+            // Settle this target's pending HP losses before its death closes anything.
+            recordAllies(allyDamage.flush(now, true, G.uid(target)));
             coverage.death(target);
             model.onTargetDeath(G.uid(target), now);
         });
@@ -67,8 +74,11 @@ class Collector {
         var nextLayer = G.field(nextHero, "layer");
         var changed = hero != nextHero || layer != nextLayer;
         frames.flush(now, changed);
+        recordAllies(allyDamage.flush(now, changed));
         if (changed) {
             frames.clear();
+            allyDamage.clear();
+            targetMetas = [];
             resetHealingEvidence();
             healingCapture.flush(now, true);
             model.reset(now); hero = nextHero; layer = nextLayer;
@@ -78,7 +88,7 @@ class Collector {
             chakram = null; nightGod = null;
             cleodora = null;
             queenslayer = null; honeyzabethTransition = false;
-            riftWait = null;
+            riftWait = null; riftBossSpawned = false; riftBossDefeated = false;
             coverage = new NativeEncounterCoverage();
             appliedStatuses = [];
             countedSummons = [];
@@ -178,8 +188,95 @@ class Collector {
         if (!mine && (hero == null || target != hero || timeline == null)) return;
         var hit = new DisplayHit(info, true, source);
         hit.incomingOnly = !mine;
+        if (mine && hit.blocker != "InvulnerableHit" && hit.blocker != "DamageDodge")
+            allyDamage.ownHit(G.uid(target), hit.amount, now);
         frames.packet(target, hit, now);
     }
+    /** Every attacker's hit effect: skill matching for own damage, and
+        attacker evidence for reconstructing party damage from enemy HP. */
+    public function hitEffect(target:Dynamic, data:Dynamic, now:Float):Void {
+        frames.visual(target, data, now);
+        if (!config.enabled || hero == null || data == null || (!model.inCombat && model.current == null)
+            || G.field(target, "player") != null) return;
+        try {
+            var unit = G.call("st.skill.ScriptHitData", "get_source", data);
+            var resolved = NativeHealing.owner(unit, G.field(data, "skill"));
+            var owner = resolved.source;
+            var uid = G.uid(owner);
+            if (uid == "" || uid == "0") uid = G.uid(unit);
+            if (uid == "" || uid == "0" || uid == model.me) return;
+            // Hits by players outside the party still explain HP loss; they must
+            // not be credited to a party member through the sticky fallback.
+            if (!model.party.exists(uid) && !partyActor(owner, uid)) {
+                if (owner != null && G.field(owner, "player") != null) allyDamage.allyHit(G.uid(target), AllyDamage.OUTSIDER, now);
+                return;
+            }
+            // Seen attacking before the next roster poll: load them now, or
+            // their share would have no player to be recorded for.
+            if (!model.profiles.exists(uid)) profile(owner);
+            model.party[uid] = true;
+            allyDamage.allyHit(G.uid(target), uid, now);
+        } catch (_:Dynamic) {}
+    }
+    /** Authoritative replicated HP loss on an enemy. Boss encounters and rifts
+        (gates included) are recorded; other combat only teaches per-ally damage averages. */
+    function enemyHealthLoss(target:Dynamic, uid:String, loss:Float, now:Float):Void {
+        if (loss <= 0 || target == null || G.field(target, "simulatingServer") == true) return;
+        if (model.profiles.exists(uid) || G.field(target, "player") != null) return;
+        var summoner = G.field(target, "summonOwner");
+        if (summoner != null && G.field(summoner, "player") != null) return; // a player's pet
+        if (layer == null || G.field(target, "layer") != layer) return;
+        if (!model.inCombat && model.current == null) return;
+        var meta = targetMetas.get(uid);
+        if (meta == null) { meta = targetMeta(target); targetMetas.set(uid, meta); }
+        if (meta.targetDummy) return;
+        allyDamage.hpLoss(uid, loss, now, meta, G.field(layer, "isRift") == true || bossEncounter(meta.flags));
+    }
+    function bossEncounter(flags:Int):Bool
+        return (flags & 0x38) != 0 || model.boss != null || model.dungeonBoss != null;
+    function targetMeta(target:Dynamic):{kind:String, flags:Int, name:String, level:Int, foeId:Int, summoned:Bool, targetDummy:Bool} {
+        var inf = G.field(target, "inf");
+        var kind = G.text(G.field(target, "kind"));
+        if (kind == "") kind = G.text(G.field(inf, "id"));
+        var flags = G.integer(G.field(inf, "flags"));
+        var name = "";
+        if ((flags & 0x38) != 0) {
+            try name = G.text(G.call("ent.Unit", "getName", target)) catch (_:Dynamic) {}
+            if (name == "") name = kind;
+        }
+        return {kind: kind, flags: flags, name: name, level: G.integer(G.field(target, "_level")),
+            foeId: G.integer(G.field(target, "foeId")), summoned: G.field(target, "summonOwner") != null,
+            targetDummy: NativeCombatMetadata.isTargetDummy(inf)};
+    }
+    function recordAllies(results:Array<AllyDamage.AllyDamageResult>):Void {
+        for (r in results) {
+            if (!model.profiles.exists(r.source)) { allyDamage.rejected(r); continue; }
+            var meta = r.meta;
+            try model.record({time: r.time, source: r.source, amount: r.amount,
+                critical: false, kill: false, effect: 0, skill: AllyDamage.SKILL,
+                damageType: "", affinity: "", target: r.target,
+                bossKind: meta.kind, bossName: meta.name, bossFlags: meta.flags,
+                bossLevel: meta.level, bossFoeId: meta.foeId,
+                targetDummy: false, summoned: meta.summoned}) catch (_:Dynamic) {}
+        }
+    }
+    /** One line per combat in hlx.log, to validate the estimate in game. */
+    function reportAllyDamage():Void {
+        if (allyDamage.hpLost <= 0) return;
+        trace('[DPS Meter] Party estimate: enemy HP lost=${Math.round(allyDamage.hpLost)}, '
+            + 'explained by own exact damage=${Math.round(allyDamage.ownExplained)}, '
+            + 'credited to allies=${Math.round(allyDamage.allyAttributed)}, '
+            + 'unattributed=${Math.round(allyDamage.unattributed)}, '
+            + 'credited without a nearby hit=${Math.round(allyDamage.withoutEffect)}, '
+            + 'hit effect delay=${Math.round(allyDamage.effectDelay() * 1000)} ms');
+        var credited = [for (uid => amount in allyDamage.creditedTotals()) '${playerName(uid)} ${Math.round(amount)}'];
+        if (credited.length > 0) trace('[DPS Meter] Party estimate credited: ' + credited.join(", "));
+        var learned = [for (uid => a in allyDamage.learnedAverages())
+            if (model.party.exists(uid)) '${playerName(uid)} ${Math.round(a.average)}/hit over ${a.hits} hits'];
+        if (learned.length > 0) trace('[DPS Meter] Party estimate learned: ' + learned.join(", "));
+        allyDamage.resetStats();
+    }
+    function playerName(uid:String):String return model.profiles.exists(uid) ? model.profiles[uid].name : uid;
     public function targetDeath(target:Dynamic, now:Float):Void {
         frames.death(target, now);
     }
@@ -299,7 +396,11 @@ class Collector {
         if (uid == "" || uid != model.me) return;
         // Entry can arrive between the opening hit and its display packet. Both belong
         // to this encounter; keep the original timestamps and finish matching normally.
-        if (!model.inCombat) frames.flush(now);
+        if (!model.inCombat) {
+            frames.flush(now);
+            recordAllies(allyDamage.flush(now, true));
+            allyDamage.resetStats();
+        }
         refreshPhrixes(now);
         // Capture the current objective before a new attempt's opening
         // hit, even when entry occurs between the regular roster polls.
@@ -314,13 +415,18 @@ class Collector {
         var personal = G.call("st.Player", "getActivityContext", G.field(hero, "player"), [activity]);
         if (context != personal && context != G.field(activity, "globalCtx")) return;
         frames.flush(now, true);
+        recordAllies(allyDamage.flush(now, true));
         refreshDungeonBoss(G.field(layer, "isRift") == true);
         model.onDungeonVictory(now);
     }
     public function combatExit(uid:String, now:Float):Void {
         if (uid != model.me && (model.inCombat || model.current == null || !model.party.exists(uid))) return;
         frames.flush(now, true);
-        if (uid == model.me) refreshPhrixes(now);
+        if (uid == model.me) {
+            recordAllies(allyDamage.flush(now, true));
+            reportAllyDamage();
+            refreshPhrixes(now);
+        }
         // A phase/death update can arrive between roster polls and this RPC.
         if (model.dungeonBoss != null) refreshDungeonBoss(G.field(layer, "isRift") == true);
         var displayed = model.displayedFight();
@@ -452,6 +558,15 @@ class Collector {
             bossSpawned = true;
             break;
         }
+        advanceRift(now, bossSpawned, bossDefeated, bossKind);
+    }
+    function advanceRift(now:Float, bossSpawned:Bool, bossDefeated:Bool, bossKind:String):Void {
+        if ((bossSpawned && !riftBossSpawned) || (bossDefeated && !riftBossDefeated)) {
+            // Pending party damage belongs to the phase that is about to close.
+            recordAllies(allyDamage.flush(now, true));
+            riftBossSpawned = riftBossSpawned || bossSpawned;
+            riftBossDefeated = riftBossDefeated || bossDefeated;
+        }
         model.updateRiftState(now, bossSpawned, bossDefeated, bossKind);
     }
     function refreshRiftGates():Void {
@@ -485,6 +600,8 @@ class Collector {
         if (host == null || G.integer(G.field(host, "isSyncingProperty"), -1) < 0) return;
         var target = G.field(attributes, "unit"), uid = G.uid(target);
         var before = G.number(G.field(attributes, "health"));
+        if (uid != "" && before > after && Math.isFinite(after))
+            try enemyHealthLoss(target, uid, before - Math.max(0, after), now == null ? haxe.Timer.stamp() : now) catch (_:Dynamic) {}
         if (uid == "" || before <= 0 || before >= after) return;
         if (!model.profiles.exists(uid) && G.field(target, "player") == null
             && G.field(target, "summonOwner") == null) return;
