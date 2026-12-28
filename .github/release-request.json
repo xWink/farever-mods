@@ -1,7 +1,7 @@
 {
-  "project": "more-settings",
-  "version": "1.25.0",
+  "project": "fix-target-lock",
+  "version": "1.4.9",
   "commit": "3d32d0ede654c26e86284d295a63f59bd9300df3",
-  "notes": "Moved Quick Cast from Fix Target Lock to More Settings under Combat",
+  "notes": "Quick Cast has moved to More Settings. Update both mods to keep using it.",
   "dry_run": false
 }
