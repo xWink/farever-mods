@@ -1,7 +1,7 @@
 {
-  "project": "minimap",
-  "version": "2.5.0",
-  "commit": "22142beb63dd69e3b0ef7357a31b60e8c972a2bb",
-  "notes": "Added separate sub-filter for quest NPCs",
+  "project": "more-settings",
+  "version": "1.25.0",
+  "commit": "3d32d0ede654c26e86284d295a63f59bd9300df3",
+  "notes": "Moved Quick Cast from Fix Target Lock to More Settings under Combat",
   "dry_run": false
 }
