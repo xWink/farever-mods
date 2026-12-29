@@ -42,11 +42,13 @@ class FightHistory {
             if (healing != null) Reflect.setField(row, "healing", healing);
             row;
         }];
-        return {version: 1, gameVersion: fight.gameVersion, gameBranch: fight.gameBranch, dpsMeterVersion: fight.dpsMeterVersion, id: id, name: name(fight), startedAt: fight.startedAt, duration: fight.duration(),
+        var record:Dynamic = {version: 1, gameVersion: fight.gameVersion, gameBranch: fight.gameBranch, dpsMeterVersion: fight.dpsMeterVersion, id: id, name: name(fight), startedAt: fight.startedAt, duration: fight.duration(),
             healingReceived: fight.healingReceived.json(), recordingComplete: fight.recordingComplete,
             me: fight.me, meName: fight.meName, meClass: fight.meClass, players: players, category: fight.category, categoryVersion: fight.categoryVersion,
             activityId: fight.activityId, bossKind: fight.bossKind, phase: fight.phase, gatesClosed: fight.gatesClosed,
             difficulty: fight.difficulty, partySize: fight.partySize, outcome: outcome(fight.outcome), targetDummy: fight.targetDummy};
+        if (fight.partyShared) Reflect.setField(record, "partyShared", true);
+        return record;
     }
     public static function name(fight:Fight):String {
         if (fight.category == HistoryCatalog.HistoryCategory.DUMMY
@@ -82,6 +84,7 @@ class FightHistory {
         fight.gameBranch = text(record.gameBranch);
         fight.interruptRecording();
         fight.recordingComplete = FareverlyContract.completeRecording(record);
+        fight.partyShared = record.partyShared == true;
         fight.dpsMeterVersion = text(record.dpsMeterVersion);
         fight.startedAt = record.startedAt;
         fight.last = 1 + number(record.duration);

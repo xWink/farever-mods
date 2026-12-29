@@ -55,7 +55,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: dps-meter/build/native/dps_meter_desktop.hdll
-          key: dps-native-win64-mingw-posix13-v1-${{ hashFiles('dps-meter/native/desktop.cpp', 'dps-meter/native/build.sh', 'dps-meter/native/image_buffer.h', 'dps-meter/native/ready_audio.h', 'dps-meter/native/fareverly_account.h', 'dps-meter/native/fareverly_browser.h', 'shared/native/fareverly_account.h', 'shared/native/fareverly_browser.h') }}
+          key: dps-native-win64-mingw-posix13-v1-${{ hashFiles('dps-meter/native/desktop.cpp', 'dps-meter/native/build.sh', 'dps-meter/native/image_buffer.h', 'dps-meter/native/ready_audio.h', 'dps-meter/native/fareverly_account.h', 'dps-meter/native/fareverly_browser.h', 'dps-meter/native/party_share.h', 'shared/native/fareverly_account.h', 'shared/native/fareverly_browser.h') }}
 
       # Bootstrap a cold cache without downloading the Windows toolchain.
       # The successful run 39895163698 compiled this exact native source and
@@ -119,7 +119,8 @@ jobs:
           file "$dll" | grep -Eq 'PE32[+] executable.*x86-64'
           for primitive in hlp_open_folder hlp_recycle_file hlp_copy_image \
             hlp_prepare_audio hlp_play_audio hlp_update_audio hlp_stop_audio \
-            hlp_dispose_audio hlp_secure_random hlp_write_credential hlp_open_url; do
+            hlp_dispose_audio hlp_secure_random hlp_write_credential hlp_open_url \
+            hlp_share_open hlp_share_send hlp_share_receive hlp_share_close; do
             grep -aFq "$primitive" "$dll" || { echo "::error::Missing native export $primitive"; exit 1; }
           done
           echo "Validated native DLL and exported primitives."
@@ -129,7 +130,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: dps-meter/build/native/dps_meter_desktop.hdll
-          key: dps-native-win64-mingw-posix13-v1-${{ hashFiles('dps-meter/native/desktop.cpp', 'dps-meter/native/build.sh', 'dps-meter/native/image_buffer.h', 'dps-meter/native/ready_audio.h', 'dps-meter/native/fareverly_account.h', 'dps-meter/native/fareverly_browser.h', 'shared/native/fareverly_account.h', 'shared/native/fareverly_browser.h') }}
+          key: dps-native-win64-mingw-posix13-v1-${{ hashFiles('dps-meter/native/desktop.cpp', 'dps-meter/native/build.sh', 'dps-meter/native/image_buffer.h', 'dps-meter/native/ready_audio.h', 'dps-meter/native/fareverly_account.h', 'dps-meter/native/fareverly_browser.h', 'dps-meter/native/party_share.h', 'shared/native/fareverly_account.h', 'shared/native/fareverly_browser.h') }}
 
       - name: Upload native DLL for DPS Meter packaging
         uses: actions/upload-artifact@v4

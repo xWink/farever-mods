@@ -15,8 +15,10 @@ class FareverlyContract {
     // the recorded build so subsequent retries cannot publish a test capture.
     static function compatibilityTest(record:Dynamic):Bool return (record.gameVersion == "0.4.0.34420" || record.gameVersion == "0.4.1.34674")
         && Std.isOfType(record.dpsMeterVersion, String) && StringTools.startsWith(record.dpsMeterVersion, "dev");
+    /** Party members' shared hits are their own claim, not something this client observed. */
+    static function partyShared(record:Dynamic):Bool return record != null && record.partyShared == true;
     public static function candidate(record:Dynamic):Bool return completeRecording(record)
-        && !compatibilityTest(record) && GameBranch.recordMayUpload(record) && record.outcome == "Victory"
+        && !compatibilityTest(record) && !partyShared(record) && GameBranch.recordMayUpload(record) && record.outcome == "Victory"
         && record.targetDummy != true && record.kind != "rift-recap" && Std.isOfType(record.id, String) && record.id != ""
         && Std.isOfType(record.bossKind, String) && StringTools.trim(record.bossKind) != ""
         && ["Classic Dungeons", "Boss Dungeons", "World Bosses"].indexOf(record.category) >= 0;
@@ -26,6 +28,7 @@ class FareverlyContract {
             if (!completeRecording(record))
                 throw "The encounter was not recorded from an observed start; kept locally only.";
             if (compatibilityTest(record)) throw "December compatibility test recording; kept locally only.";
+            if (partyShared(record)) throw "Includes damage shared by party members; kept locally only.";
             if (!candidate(record)) throw "Only completed boss victories qualify.";
             if (record.version != 1 || record.categoryVersion != 2) throw "Unsupported fight/category version.";
             text(record.id, "id", 128);
